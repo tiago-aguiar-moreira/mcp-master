@@ -20,4 +20,8 @@
     <ProjectReference Include="..\..\src\McpMaster.Api\McpMaster.Api.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Update="Apis/OpenApi/Specs/*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
