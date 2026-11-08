@@ -1,0 +1,19 @@
+**/bin
+**/obj
+**/node_modules
+**/.vs
+**/*.user
+**/TestResults
+frontend/dist
+frontend/.vite
+# Gerado pelo estágio frontend do Dockerfile; uma cópia local antiga não entra na imagem.
+backend/src/McpMaster.Api/wwwroot
+.git
+.github
+.claude
+.superpowers
+.playwright-mcp
+docs
+infra
+.env
+.env.*

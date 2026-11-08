@@ -1,0 +1,104 @@
+# Testes e builds de todo commit. Na main, quem chama é o cd.yml (workflow_call), antes de publicar e implantar:
+# uma falha aqui impede o deploy.
+name: ci
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      image-check:
+        description: Constrói a imagem sem publicar (o cd.yml desliga, porque constrói e publica em seguida)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Cancela só em pull request: na main, o CI faz parte do cd.yml, que não pode ser interrompido no meio.
+concurrency:
+  group: ci-${{ github.ref }}-${{ github.event_name }}-${{ github.workflow }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build backend/McpMaster.slnx -c Release
+
+      # Os testes de integração usam Testcontainers (Postgres) no Docker do runner.
+      - name: Testes
+        run: dotnet test backend/McpMaster.slnx -c Release --no-build --logger "trx" --results-directory backend/TestResults
+
+      - name: Resultados
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-test-results
+          path: backend/TestResults/*.trx
+          if-no-files-found: ignore
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+      - run: npx vitest run
+      - run: npm run build
+
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Bicep
+        run: |
+          az bicep install
+          az bicep build -f infra/main.bicep --stdout > /dev/null
+
+      # Os testes usam a sintaxe do Pester 3/4 (a do Windows PowerShell 5.1, onde o bootstrap roda).
+      - name: Scripts (Pester)
+        shell: pwsh
+        run: |
+          Install-Module Pester -RequiredVersion 4.10.1 -Force -SkipPublisherCheck -Scope CurrentUser
+          Import-Module Pester -RequiredVersion 4.10.1
+          $result = Invoke-Pester -Path infra/tests -PassThru
+          if ($result.FailedCount -gt 0) { exit 1 }
+
+  # A imagem precisa construir em todo commit, não só na main (sem push: nada sai do runner).
+  image:
+    # Fora do workflow_call o input é nulo (e null == false nas expressões): compara como texto.
+    if: ${{ format('{0}', inputs.image-check) != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: backend/src/McpMaster.Api/Dockerfile
+          push: false
+          provenance: false
+          cache-from: type=gha,scope=mcpmaster-api

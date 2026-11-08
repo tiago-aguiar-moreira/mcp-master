@@ -1,0 +1,205 @@
+# Implantação contínua da main: testes (ci.yml) -> Bicep do núcleo -> imagem no ACR -> Bicep da app -> revisão nova
+# pronta e a única ativa -> /api/health 200. Sem aprovação manual; o Bicep inteiro é reaplicado (idempotente) a cada run.
+# A tag da imagem é o SHA completo do commit; uma tag que já existe no ACR não é reconstruída.
+#
+# Rollback: gh workflow run cd.yml -f image_tag=<sha anterior> (pula o CI e o build; reaplica o Bicep da main com a
+# imagem antiga). Voltar para a main: gh workflow run cd.yml (sem input) ou um novo push.
+#
+# Configuração (criada uma vez por infra/bootstrap.ps1; OIDC, sem segredo do Azure, só do environment production):
+#   variables  AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP, AUTH_CLIENT_ID, OWNER_OBJECT_ID
+#   secrets    (environment production) DB_CONNECTION, AUTH_CLIENT_SECRET
+name: cd
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Rollback: SHA completo de uma imagem já publicada no ACR (vazio = constrói e implanta este commit)'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# Um deploy por vez; o que chega enquanto outro roda espera (o que está rodando nunca é cancelado no meio).
+concurrency:
+  group: cd
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    if: ${{ !inputs.image_tag }}
+    uses: ./.github/workflows/ci.yml
+    with:
+      image-check: false
+
+  deploy:
+    needs: ci
+    # Em rollback o CI é pulado de propósito; em qualquer outro caso, só com o CI verde.
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && inputs.image_tag)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+      IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
+      ROLLBACK: ${{ inputs.image_tag && 'true' || 'false' }}
+      REPOSITORY: mcpmaster-api
+    steps:
+      - name: Configuração
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AUTH_CLIENT_ID: ${{ vars.AUTH_CLIENT_ID }}
+          OWNER_OBJECT_ID: ${{ vars.OWNER_OBJECT_ID }}
+          HAS_DB_CONNECTION: ${{ secrets.DB_CONNECTION != '' }}
+          HAS_AUTH_CLIENT_SECRET: ${{ secrets.AUTH_CLIENT_SECRET != '' }}
+        run: |
+          missing=""
+          for name in RESOURCE_GROUP AZURE_CLIENT_ID AUTH_CLIENT_ID OWNER_OBJECT_ID; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          [ "$HAS_DB_CONNECTION" = true ] || missing="$missing DB_CONNECTION"
+          [ "$HAS_AUTH_CLIENT_SECRET" = true ] || missing="$missing AUTH_CLIENT_SECRET"
+          if [ -n "$missing" ]; then echo "::error::Configuração ausente:$missing (rode infra/bootstrap.ps1)"; exit 1; fi
+          if ! [[ "$IMAGE_TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::image_tag inválida: '$IMAGE_TAG' (use o SHA completo, 40 caracteres hexadecimais)"; exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Garante logs, ambiente e ACR antes de publicar a imagem (idempotente).
+      - name: Núcleo (Bicep, deployApp=false)
+        id: core
+        run: |
+          set -euo pipefail
+          jq -n '{"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+                  contentVersion: "1.0.0.0", parameters: {deployApp: {value: false}}}' > "$RUNNER_TEMP/core.parameters.json"
+          outputs="$(az deployment group create -g "$RESOURCE_GROUP" -n mcpmaster-core -f infra/main.bicep \
+            -p "@$RUNNER_TEMP/core.parameters.json" --query properties.outputs -o json)"
+          acr="$(jq -r .acrName.value <<<"$outputs")"
+          login_server="$(jq -r .acrLoginServer.value <<<"$outputs")"
+          {
+            echo "acr=$acr"
+            echo "fqdn=$(jq -r .apiFqdn.value <<<"$outputs")"
+            echo "image=$login_server/$REPOSITORY:$IMAGE_TAG"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Imagem já publicada?
+        id: existing
+        env:
+          ACR_NAME: ${{ steps.core.outputs.acr }}
+        run: |
+          if az acr repository show -n "$ACR_NAME" --image "$REPOSITORY:$IMAGE_TAG" -o none 2>/dev/null; then
+            echo "found=true" >> "$GITHUB_OUTPUT"; echo "$REPOSITORY:$IMAGE_TAG já existe no ACR; não reconstrói."
+          elif [ "$ROLLBACK" = true ]; then
+            echo "::error::Rollback: a imagem $REPOSITORY:$IMAGE_TAG não existe no ACR $ACR_NAME"; exit 1
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Login no ACR
+        if: steps.existing.outputs.found == 'false'
+        run: az acr login -n "${{ steps.core.outputs.acr }}"
+
+      - uses: docker/setup-buildx-action@v4
+        if: steps.existing.outputs.found == 'false'
+
+      - uses: docker/build-push-action@v7
+        if: steps.existing.outputs.found == 'false'
+        with:
+          context: .
+          file: backend/src/McpMaster.Api/Dockerfile
+          push: true
+          provenance: false
+          tags: ${{ steps.core.outputs.image }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=mcpmaster-api
+          cache-to: type=gha,mode=max,scope=mcpmaster-api
+
+      # Os parâmetros (inclusive os segredos) vão por arquivo, nunca pela linha de comando.
+      - name: App (Bicep, deployApp=true)
+        env:
+          IMAGE: ${{ steps.core.outputs.image }}
+          DB_CONNECTION: ${{ secrets.DB_CONNECTION }}
+          AUTH_CLIENT_SECRET: ${{ secrets.AUTH_CLIENT_SECRET }}
+          AUTH_CLIENT_ID: ${{ vars.AUTH_CLIENT_ID }}
+          OWNER_OBJECT_ID: ${{ vars.OWNER_OBJECT_ID }}
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/app.parameters.json"
+          trap 'rm -f "$file"' EXIT
+          jq -n --arg image "$IMAGE" --arg db "$DB_CONNECTION" --arg clientId "$AUTH_CLIENT_ID" \
+                --arg secret "$AUTH_CLIENT_SECRET" --arg owner "$OWNER_OBJECT_ID" \
+            '{"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+              contentVersion: "1.0.0.0",
+              parameters: {deployApp: {value: true}, image: {value: $image}, dbConnection: {value: $db},
+                           authClientId: {value: $clientId}, authClientSecret: {value: $secret},
+                           ownerObjectId: {value: $owner}}}' > "$file"
+          az deployment group create -g "$RESOURCE_GROUP" -n mcpmaster-app -f infra/main.bicep -p "@$file" -o none
+          echo "Implantado: $IMAGE"
+
+      # No modo Single, a revisão antiga só sai quando a nova fica pronta: se a nova não fica, a antiga segue no ar
+      # (e também responderia 200 no /api/health, por isso o health sozinho não prova a versão).
+      - name: Revisão nova pronta e a única ativa
+        env:
+          IMAGE: ${{ steps.core.outputs.image }}
+        run: |
+          set -euo pipefail
+          base="https://management.azure.com/subscriptions/$(az account show --query id -o tsv)/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/containerApps/mcpmaster-api"
+          version="api-version=2024-03-01"
+          revision="$(az rest --method get --url "$base?$version" --query properties.latestRevisionName -o tsv)"
+          echo "Revisão: $revision"
+          deadline=$((SECONDS + 600))
+          while :; do
+            props="$(az rest --method get --url "$base/revisions/$revision?$version" --query properties -o json)"
+            state="$(jq -r .provisioningState <<<"$props")"
+            image="$(jq -r '.template.containers[0].image' <<<"$props")"
+            if [ "$image" != "$IMAGE" ]; then
+              echo "::error::A revisão $revision tem a imagem $image, não $IMAGE"; exit 1
+            fi
+            if [ "$state" = Failed ]; then
+              echo "::error::A revisão $revision falhou ao provisionar; a anterior continua no ar. Veja os logs da revisão no Log Analytics (mcpmaster-logs)."; exit 1
+            fi
+            ready="$(az rest --method get --url "$base?$version" --query properties.latestReadyRevisionName -o tsv)"
+            active="$(az rest --method get --url "$base/revisions?$version" --query "value[?properties.active].name" -o tsv | sort | paste -sd, -)"
+            if [ "$ready" = "$revision" ] && [ "$active" = "$revision" ]; then
+              echo "Revisão $revision pronta e a única ativa."; break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::A revisão $revision não ficou pronta como a única ativa em 10 min (pronta: ${ready:-nenhuma}; ativas: ${active:-nenhuma}); a anterior continua no ar. Veja os logs da revisão no Log Analytics (mcpmaster-logs)."
+              exit 1
+            fi
+            echo "Aguardando: estado $state, pronta ${ready:-nenhuma}, ativas ${active:-nenhuma}"
+            sleep 15
+          done
+
+      # minReplicas 0: a primeira requisição pode esperar a réplica subir (e aplicar as migrations).
+      - name: Health
+        env:
+          FQDN: ${{ steps.core.outputs.fqdn }}
+        run: |
+          url="https://$FQDN/api/health"
+          for attempt in $(seq 1 30); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$url" || true)"
+            if [ "$code" = 200 ]; then
+              echo "$url respondeu 200"
+              { echo "### Deploy"; echo "- imagem: \`${{ steps.core.outputs.image }}\`"; echo "- URL: https://$FQDN"; } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Tentativa $attempt: $code"; sleep 10
+          done
+          echo "::error::$url não respondeu 200 (último: $code)"; exit 1

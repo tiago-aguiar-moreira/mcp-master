@@ -1,0 +1,159 @@
+// Infra do MCP Master no Azure (resource group mcpmaster-rg). Aplicado inteiro, de forma idempotente,
+// a cada push na main pelo .github/workflows/cd.yml; o infra/bootstrap.ps1 aplica só o núcleo, uma vez.
+// O Postgres é o servidor compartilhado do database-shared-rg (repositório do Cutout), banco "mcpmaster";
+// a connection string chega pronta (secret DB_CONNECTION do environment production do GitHub).
+//   deployApp=false → núcleo: logs, ambiente e ACR. Devolve o nome do ACR e o FQDN que a API terá.
+//   deployApp=true  → também a Container App e o Easy Auth (a imagem já precisa estar no ACR).
+
+param location string = resourceGroup().location
+
+@description('false no bootstrap e antes de publicar a imagem: o núcleo precisa existir primeiro.')
+param deployApp bool = false
+
+@description('Imagem completa da API (<acr>.azurecr.io/mcpmaster-api:<sha>).')
+param image string = ''
+
+@description('Connection string do banco mcpmaster no Postgres compartilhado (SSL obrigatório).')
+@secure()
+param dbConnection string = ''
+
+@description('Client ID da app registration do Easy Auth (mcpmaster-easyauth).')
+param authClientId string = ''
+
+@secure()
+param authClientSecret string = ''
+
+@description('Object ID (Entra) do único usuário que entra no painel.')
+param ownerObjectId string = ''
+
+@description('Tag de todos os recursos do MCP Master (filtro de custo por projeto).')
+param tags object = {
+  application: 'mcpmaster'
+}
+
+var suffix = uniqueString(resourceGroup().id)
+var apiAppName = 'mcpmaster-api'
+
+resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
+  name: 'mcpmaster-logs'
+  location: location
+  tags: tags
+  properties: {
+    sku: { name: 'PerGB2018' }
+    retentionInDays: 30
+  }
+}
+
+// Consumption: sem perfil de workload dedicado.
+resource env 'Microsoft.App/managedEnvironments@2024-03-01' = {
+  name: 'mcpmaster-env'
+  location: location
+  tags: tags
+  properties: {
+    appLogsConfiguration: {
+      destination: 'log-analytics'
+      logAnalyticsConfiguration: {
+        customerId: logs.properties.customerId
+        sharedKey: logs.listKeys().primarySharedKey
+      }
+    }
+  }
+}
+
+// Conhecido antes de a app existir: o redirect URI do Easy Auth depende dele.
+var apiFqdn = '${apiAppName}.${env.properties.defaultDomain}'
+
+resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
+  name: 'mcpmasteracr${suffix}'
+  location: location
+  tags: tags
+  sku: { name: 'Basic' }
+  properties: {
+    // A app puxa a imagem com o usuário admin (listCredentials): sem role assignment, o CD não precisa de RBAC.
+    adminUserEnabled: true
+  }
+}
+
+resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
+  name: apiAppName
+  location: location
+  tags: tags
+  properties: {
+    managedEnvironmentId: env.id
+    configuration: {
+      activeRevisionsMode: 'Single'
+      ingress: {
+        external: true
+        targetPort: 8080
+        allowInsecure: false
+      }
+      registries: [
+        {
+          server: acr.properties.loginServer
+          username: acr.listCredentials().username
+          passwordSecretRef: 'acr-password'
+        }
+      ]
+      secrets: [
+        { name: 'acr-password', value: acr.listCredentials().passwords[0].value }
+        { name: 'db-connection', value: dbConnection }
+        { name: 'microsoft-provider-authentication-secret', value: authClientSecret }
+      ]
+    }
+    template: {
+      containers: [
+        {
+          name: 'api'
+          image: image
+          resources: { cpu: json('0.25'), memory: '0.5Gi' }
+          env: [
+            { name: 'ASPNETCORE_ENVIRONMENT', value: 'Production' }
+            { name: 'ConnectionStrings__Database', secretRef: 'db-connection' }
+            // Quem decide o acesso é o AccessGuardMiddleware: só a sessão Easy Auth do dono entra no painel e na API.
+            { name: 'Auth__Enabled', value: 'true' }
+            { name: 'Auth__OwnerObjectId', value: ownerObjectId }
+          ]
+        }
+      ]
+      // Uma réplica no máximo: as migrations rodam na subida da API.
+      scale: {
+        minReplicas: 0
+        maxReplicas: 1
+      }
+    }
+  }
+}
+
+// Easy Auth: faz o login e injeta X-MS-CLIENT-PRINCIPAL-ID (sobrescrevendo o que vier de fora), mas deixa passar
+// anônimo: /api/health (CD) e /mcp/* (token próprio) precisam responder sem sessão. O resto é barrado pela API.
+resource apiAuth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = if (deployApp) {
+  parent: api
+  name: 'current'
+  properties: {
+    platform: { enabled: true }
+    globalValidation: {
+      unauthenticatedClientAction: 'AllowAnonymous'
+    }
+    identityProviders: {
+      azureActiveDirectory: {
+        enabled: true
+        registration: {
+          clientId: authClientId
+          clientSecretSettingName: 'microsoft-provider-authentication-secret'
+          openIdIssuer: '${environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0'
+        }
+        validation: {
+          defaultAuthorizationPolicy: {
+            allowedPrincipals: {
+              identities: [ ownerObjectId ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+output acrName string = acr.name
+output acrLoginServer string = acr.properties.loginServer
+output apiFqdn string = apiFqdn
