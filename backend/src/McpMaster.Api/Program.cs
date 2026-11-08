@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using McpMaster.Api.Apis;
 using McpMaster.Api.Data;
+using McpMaster.Api.Logs;
+using McpMaster.Api.Mcp;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -13,7 +15,17 @@ builder.Services.AddDataProtection()
     .PersistKeysToDbContext<AppDbContext>();
 
 builder.Services.AddSingleton<ICredentialProtector, CredentialProtector>();
-builder.Services.AddHttpClient("spec");
+// Sem redirects: um redirect levaria o header de credencial (ex.: X-Api-Key) a outro host.
+// O timeout por API é aplicado com CancelAfter, não pelo HttpClient.
+foreach (var clientName in new[] { "spec", "downstream" })
+{
+    builder.Services.AddHttpClient(clientName, client => client.Timeout = Timeout.InfiniteTimeSpan)
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+}
+
+builder.Services.Configure<McpOptions>(builder.Configuration.GetSection("Mcp"));
+builder.Services.AddSingleton<IToolCallLogWriter, ToolCallLogWriter>();
+builder.Services.AddScoped<ToolExecutor>();
 builder.Services.AddScoped<SpecFetcher>();
 builder.Services.AddScoped<ApiImportService>();
 
