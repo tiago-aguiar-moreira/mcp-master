@@ -99,10 +99,11 @@ public static class ApisRoutes
                         : "A operação não é suportada e não pode ser habilitada."
                 });
 
-            if (!string.IsNullOrEmpty(body.CustomName))
+            // Nome efetivo resultante: "" volta ao nome importado; null mantém (sem checagem).
+            if (body.CustomName is not null)
             {
+                var newName = body.CustomName == "" ? op.ImportedName : body.CustomName;
                 // Colisão com outra operação vinculada a qualquer servidor em que esta também esteja.
-                var newName = body.CustomName;
                 var collides = await db.McpServerOperations.AnyAsync(l =>
                     l.ApiOperationId != id
                     && (l.ApiOperation.CustomName ?? l.ApiOperation.ImportedName) == newName

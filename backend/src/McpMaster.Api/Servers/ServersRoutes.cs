@@ -2,12 +2,13 @@ using System.Text.RegularExpressions;
 using McpMaster.Api.Data;
 using McpMaster.Api.Data.Entities;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace McpMaster.Api.Servers;
 
 public static partial class ServersRoutes
 {
-    [GeneratedRegex("^[a-z0-9][a-z0-9-]{1,47}$")]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{1,47}\z")]
     private static partial Regex SlugPattern();
 
     public static IEndpointRouteBuilder MapServersRoutes(this IEndpointRouteBuilder app)
@@ -40,7 +41,7 @@ public static partial class ServersRoutes
             {
                 await db.SaveChangesAsync(ct);
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
                 // Corrida: outro request criou o mesmo slug entre a checagem e o insert.
                 return Results.Conflict(new { error = "Já existe um servidor com este slug." });
@@ -91,8 +92,11 @@ public static partial class ServersRoutes
             if (duplicated.Count > 0)
                 return Results.Conflict(new { error = $"Nomes de ferramenta repetidos neste servidor: {string.Join(", ", duplicated)}" });
 
-            server.Operations.Clear();
-            foreach (var opId in ids) server.Operations.Add(new McpServerOperation { McpServerId = id, ApiOperationId = opId });
+            // Diff: remove só os vínculos que saíram e adiciona só os novos (evita conflito de chave no tracker).
+            server.Operations.RemoveAll(l => !ids.Contains(l.ApiOperationId));
+            var existing = server.Operations.Select(l => l.ApiOperationId).ToHashSet();
+            foreach (var opId in ids.Where(i => !existing.Contains(i)))
+                server.Operations.Add(new McpServerOperation { McpServerId = id, ApiOperationId = opId });
             await db.SaveChangesAsync(ct);
             return Results.Ok(ToResponse(server, ids));
         });

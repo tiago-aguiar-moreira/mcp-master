@@ -45,6 +45,7 @@ public class ServersTests(AppFactory factory) : IClassFixture<AppFactory>
     [InlineData("Maiusculo")]
     [InlineData("-comeca-com-hifen")]
     [InlineData("com espaco")]
+    [InlineData("ab\n")]
     public async Task Create_InvalidSlug_Returns400(string slug)
     {
         await factory.ResetDatabaseAsync();
@@ -112,6 +113,38 @@ public class ServersTests(AppFactory factory) : IClassFixture<AppFactory>
         collide.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         free.StatusCode.ShouldBe(HttpStatusCode.OK);
         unlinked.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task LinkOperations_ReplaceOverlappingSet_Works()
+    {
+        var (client, id) = await CreateServerAsync();
+        var ops = await SeedOperationsAsync("a", "b", "c");
+        (await client.PutAsJsonAsync($"/api/servers/{id}/operations", new { operationIds = new[] { ops[0], ops[1] } }))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var second = await client.PutAsJsonAsync($"/api/servers/{id}/operations", new { operationIds = new[] { ops[0], ops[2] } });
+
+        second.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var got = await client.GetFromJsonAsync<JsonElement>($"/api/servers/{id}");
+        got.GetProperty("operationIds").EnumerateArray().Select(e => e.GetGuid()).ShouldBe([ops[0], ops[2]], ignoreOrder: true);
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        (await db.McpServerOperations.AnyAsync(l => l.ApiOperationId == ops[1])).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ClearCustomName_CollidingImportedNameInSharedServer_Returns409()
+    {
+        var (client, id) = await CreateServerAsync();
+        var ops = await SeedOperationsAsync("alfa", "beta");
+        (await client.PatchAsJsonAsync($"/api/operations/{ops[0]}", new { customName = "renomeada" })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await client.PutAsJsonAsync($"/api/servers/{id}/operations", new { operationIds = ops })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await client.PatchAsJsonAsync($"/api/operations/{ops[1]}", new { customName = "alfa" })).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var clear = await client.PatchAsJsonAsync($"/api/operations/{ops[0]}", new { customName = "" });
+
+        clear.StatusCode.ShouldBe(HttpStatusCode.Conflict);
     }
 
     [Fact]
