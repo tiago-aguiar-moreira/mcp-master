@@ -1,0 +1,199 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Estilo Fluent AI (docs/design/DESIGN.md). Valores em RGB para permitir opacidade nas classes. */
+:root {
+  --canvas: 242 242 242;        /* #F2F2F2 */
+  --surface: 255 255 255;       /* #FFFFFF */
+  --surface-sunken: 248 248 248;
+  --line: 224 224 224;
+  --line-strong: 200 200 200;
+  --fg: 47 47 47;               /* #2F2F2F, nunca preto puro */
+  --muted: 102 102 102;
+  --primary: 0 120 212;         /* #0078D4 */
+  --primary-hover: 0 110 195;   /* 8% mais escuro */
+  --primary-soft: 229 241 251;
+  --primary-fg: 255 255 255;
+  --success: 16 124 16;         /* #107C10 */
+  --success-soft: 223 246 221;
+  --warning: 157 93 0;
+  --warning-soft: 255 244 206;
+  --danger: 196 43 28;
+  --danger-soft: 253 231 233;
+  --code-bg: 36 36 36;
+  --code-fg: 236 236 236;
+  color-scheme: light;
+}
+
+.dark {
+  --canvas: 32 32 32;
+  --surface: 47 47 47;          /* #2F2F2F */
+  --surface-sunken: 40 40 40;
+  --line: 66 66 66;
+  --line-strong: 92 92 92;
+  --fg: 242 242 242;            /* #F2F2F2 */
+  --muted: 176 176 176;
+  --primary: 71 158 245;
+  --primary-hover: 65 145 225;
+  --primary-soft: 22 50 77;
+  --primary-fg: 20 20 20;
+  --success: 108 203 95;
+  --success-soft: 25 55 25;
+  --warning: 252 185 76;
+  --warning-soft: 67 53 25;
+  --danger: 255 153 164;
+  --danger-soft: 68 39 38;
+  --code-bg: 24 24 24;
+  --code-fg: 230 230 230;
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-canvas text-fg font-sans antialiased;
+    font-size: 0.9375rem;
+    line-height: 1.6;
+  }
+  :focus-visible {
+    outline: 2px solid rgb(var(--primary));
+    outline-offset: 2px;
+  }
+  a {
+    @apply text-primary;
+  }
+  /* Sem ligaduras no monoespaçado: "--header" e "://" precisam aparecer como serão colados. */
+  .font-mono,
+  pre,
+  code {
+    font-variant-ligatures: none;
+  }
+}
+
+@layer components {
+  .card {
+    @apply bg-surface border border-line rounded-md shadow-card;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-sm px-3.5 py-2 text-sm leading-none whitespace-nowrap select-none transition-[transform,background-color,box-shadow,border-color] duration-200 ease-out disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply bg-primary text-primary-fg font-semibold;
+  }
+  .btn-primary:not(:disabled):hover {
+    @apply bg-primary-hover shadow-lift;
+  }
+  .btn-secondary {
+    @apply border-[1.5px] border-line-strong text-primary font-medium bg-transparent;
+  }
+  .btn-secondary:not(:disabled):hover {
+    @apply bg-primary-soft;
+  }
+  .btn-ghost {
+    @apply text-muted font-medium px-2.5;
+  }
+  .btn-ghost:not(:disabled):hover {
+    @apply bg-fg/5 text-fg;
+  }
+  .btn-danger {
+    @apply border-[1.5px] border-danger/40 text-danger font-medium bg-transparent;
+  }
+  .btn-danger:not(:disabled):hover {
+    @apply bg-danger-soft;
+  }
+  .btn:not(:disabled):active {
+    transform: translateY(-1px);
+  }
+
+  .label {
+    @apply block text-[0.8125rem] font-medium tracking-[0.01em] text-muted mb-1;
+  }
+  .input {
+    @apply block w-full rounded-sm border border-line-strong bg-surface px-3 py-2 text-[0.9375rem] text-fg placeholder:text-muted/70 disabled:opacity-60;
+  }
+  .input:focus {
+    outline: 2px solid rgb(var(--primary));
+    outline-offset: 2px;
+  }
+
+  .tag {
+    @apply inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[0.75rem] font-semibold leading-tight whitespace-nowrap;
+  }
+  .tag-neutral {
+    @apply bg-fg/[0.07] text-muted;
+  }
+  .tag-ok {
+    @apply bg-success-soft text-success;
+  }
+  .tag-warn {
+    @apply bg-warning-soft text-warning;
+  }
+  .tag-bad {
+    @apply bg-danger-soft text-danger;
+  }
+  .tag-info {
+    @apply bg-primary-soft text-primary;
+  }
+
+  .table-base {
+    @apply w-full border-collapse text-sm;
+  }
+  .table-base th {
+    @apply bg-surface-sunken text-left text-[0.75rem] font-semibold uppercase tracking-wide text-muted px-3 py-2 border-b border-line;
+  }
+  .table-base td {
+    @apply px-3 py-2.5 border-b border-line align-top;
+  }
+  .table-base tr:last-child td {
+    @apply border-b-0;
+  }
+
+  .code-block {
+    @apply bg-code text-code-fg font-mono text-[0.8125rem] leading-relaxed rounded-sm px-3 py-2.5 whitespace-pre-wrap break-all;
+  }
+
+  /* Skeleton: brilho que desliza via transform (sem animar propriedades de layout). */
+  .skeleton {
+    @apply relative overflow-hidden rounded-sm bg-fg/[0.08];
+  }
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, rgb(var(--surface) / 0.55), transparent);
+    animation: shimmer 1.4s ease-out infinite;
+  }
+}
+
+@keyframes shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-fade-in {
+  animation: fade-in 240ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}

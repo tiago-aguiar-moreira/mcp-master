@@ -15,3 +15,6 @@ frontend/.vite/
 # Segredos locais
 .env
 .env.*
+
+# SPA gerado pelo build do frontend
+backend/src/McpMaster.Api/wwwroot/

@@ -67,12 +67,20 @@ using (var scope = app.Services.CreateScope())
 // Antes de arquivos estáticos/fallback do SPA e das rotas: decide quem passa.
 app.UseMiddleware<AccessGuardMiddleware>();
 
+// Painel (SPA do frontend, gerado em wwwroot pelo build do Vite).
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.MapGet("/api/health", () => new { ok = true });
 app.MapApisRoutes();
 app.MapServersRoutes();
 app.MapLogsRoutes();
 // McpTokenFilter é a única barreira de /mcp/{slug} (404 servidor inexistente/desativado, 401 token).
 app.MapMcp("/mcp/{slug}").AddEndpointFilter<IEndpointConventionBuilder, McpTokenFilter>();
+
+// /api desconhecida responde 404 (não o index.html); o resto cai no SPA (rotas do react-router).
+app.MapFallback("/api/{**path}", () => Results.NotFound());
+app.MapFallbackToFile("index.html");
 
 app.Run();
 
