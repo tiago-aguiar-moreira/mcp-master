@@ -99,6 +99,18 @@ public static class ApisRoutes
                         : "A operação não é suportada e não pode ser habilitada."
                 });
 
+            if (!string.IsNullOrEmpty(body.CustomName))
+            {
+                // Colisão com outra operação vinculada a qualquer servidor em que esta também esteja.
+                var newName = body.CustomName;
+                var collides = await db.McpServerOperations.AnyAsync(l =>
+                    l.ApiOperationId != id
+                    && (l.ApiOperation.CustomName ?? l.ApiOperation.ImportedName) == newName
+                    && db.McpServerOperations.Any(mine => mine.ApiOperationId == id && mine.McpServerId == l.McpServerId), ct);
+                if (collides)
+                    return Results.Conflict(new { error = $"Já existe uma ferramenta chamada '{newName}' em um servidor que usa esta operação." });
+            }
+
             // null = mantém; "" = limpa.
             if (body.CustomName is not null) op.CustomName = body.CustomName == "" ? null : body.CustomName;
             if (body.CustomDescription is not null) op.CustomDescription = body.CustomDescription == "" ? null : body.CustomDescription;

@@ -4,6 +4,7 @@ using McpMaster.Api.Apis;
 using McpMaster.Api.Data;
 using McpMaster.Api.Logs;
 using McpMaster.Api.Mcp;
+using McpMaster.Api.Servers;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -58,6 +59,7 @@ using (var scope = app.Services.CreateScope())
 
 app.MapGet("/api/health", () => new { ok = true });
 app.MapApisRoutes();
+app.MapServersRoutes();
 // McpTokenFilter é a única barreira de /mcp/{slug} (404 servidor inexistente/desativado, 401 token).
 app.MapMcp("/mcp/{slug}").AddEndpointFilter<IEndpointConventionBuilder, McpTokenFilter>();
 
