@@ -244,6 +244,62 @@ public class ToolExecutorTests
         writer.Entries.Single().StatusCode.ShouldBeNull();
     }
 
+    private sealed class ThrowingProtector : ICredentialProtector
+    {
+        public string Protect(string plaintext) => plaintext;
+        public string Unprotect(string protectedValue) => throw new System.Security.Cryptography.CryptographicException("key ring lost");
+    }
+
+    [Fact]
+    public async Task Execute_UnprotectThrows_ReturnsIsErrorAndLogs()
+    {
+        var writer = new CapturingWriter();
+        var handler = new FakeHandler((_, _) => Task.FromResult(Json("{}")));
+        var executor = new ToolExecutor(new FakeFactory(handler), new ThrowingProtector(), writer, Options.Create(new McpOptions()));
+        var op = Op(headerName: "X-Api-Key", protectedValue: "whatever");
+
+        var result = await executor.ExecuteAsync(Server(), op, Args("""{"id":"1"}"""), CancellationToken.None);
+
+        result.IsError.ShouldBe(true);
+        Text(result).ShouldBe("Não foi possível ler a credencial da API; cadastre-a novamente.");
+        handler.Calls.ShouldBe(0);
+        var log = writer.Entries.Single();
+        log.IsError.ShouldBeTrue();
+        log.StatusCode.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Execute_InvalidBindingsJson_ReturnsIsErrorAndLogs()
+    {
+        var writer = new CapturingWriter();
+        var (executor, handler) = Create((_, _) => Task.FromResult(Json("{}")), writer);
+        var op = Op();
+        op.BindingsJson = "not json";
+
+        var result = await executor.ExecuteAsync(Server(), op, Args("""{"id":"1"}"""), CancellationToken.None);
+
+        result.IsError.ShouldBe(true);
+        Text(result).ShouldStartWith("Erro interno ao executar GET /items/{id}: ");
+        handler.Calls.ShouldBe(0);
+        writer.Entries.Single().IsError.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Execute_Redirect_LocationLineSurvivesTruncation()
+    {
+        var writer = new CapturingWriter();
+        var (executor, _) = Create((_, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Found) { Content = new StringContent(new string('x', 100)) };
+            response.Headers.Location = new Uri("https://evil.test/steal");
+            return Task.FromResult(response);
+        }, writer, new McpOptions { MaxResponseChars = 20 });
+
+        var result = await executor.ExecuteAsync(Server(), Op(), Args("""{"id":"1"}"""), CancellationToken.None);
+
+        Text(result).ShouldEndWith("\nRedirecionamento para https://evil.test/steal não seguido");
+    }
+
     [Fact]
     public async Task Execute_LogWriterThrows_StillReturnsResult()
     {

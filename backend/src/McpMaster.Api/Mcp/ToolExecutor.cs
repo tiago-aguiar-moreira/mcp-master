@@ -66,6 +66,14 @@ public sealed class ToolExecutor(
             await WriteLogAsync(log);
             throw;
         }
+        catch (Exception ex)
+        {
+            // Nunca vira erro de protocolo; a mensagem de CryptographicException não é repassada.
+            logger?.LogError(ex, "Erro interno ao executar a tool {ToolName}", log.ToolName);
+            text = ex is System.Security.Cryptography.CryptographicException
+                ? "Não foi possível ler a credencial da API; cadastre-a novamente."
+                : $"Erro interno ao executar {op.Method} {op.PathTemplate}: {ex.Message}";
+        }
 
         log.IsError = isError;
         log.DurationMs = (int)stopwatch.ElapsedMilliseconds;
@@ -96,10 +104,10 @@ public sealed class ToolExecutor(
             if (status >= 300)
             {
                 var body = await response.Content.ReadAsStringAsync(timeout.Token);
-                var errorText = $"HTTP {status} {reason}\n{body}";
+                var errorText = Limit($"HTTP {status} {reason}\n{body}");
                 if (response.Headers.Location is { } location)
                     errorText += $"\nRedirecionamento para {location} não seguido";
-                return (Limit(errorText), true);
+                return (errorText, true);
             }
 
             var mediaType = response.Content.Headers.ContentType?.MediaType;
