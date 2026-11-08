@@ -30,7 +30,7 @@ public static class LogsRoutes
 
             var total = await query.CountAsync(ct);
             var items = await query.OrderByDescending(l => l.At).ThenByDescending(l => l.Id)
-                .Skip((page - 1) * pageSize).Take(pageSize)
+                .Skip((int)Math.Min((long)(page - 1) * pageSize, int.MaxValue)).Take(pageSize)
                 .Select(l => new LogSummaryResponse(l.Id, l.At, l.ServerSlug, l.ToolName, l.StatusCode, l.DurationMs, l.IsError))
                 .ToListAsync(ct);
             return Results.Ok(new LogListResponse(total, items));

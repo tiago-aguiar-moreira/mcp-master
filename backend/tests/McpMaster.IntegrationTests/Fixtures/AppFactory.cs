@@ -18,6 +18,8 @@ public class AppFactory : WebApplicationFactory<Program>, IAsyncLifetime
         // GetConnectionStringAsync() já foi aguardado em InitializeAsync; .Result só lê o valor resolvido.
         var connectionString = SharedPostgresContainer.GetConnectionStringAsync().Result;
         builder.UseSetting("ConnectionStrings:Database", connectionString);
+        // O expurgo inicial do host de teste não pode apagar dados semeados com datas fixas.
+        builder.UseSetting("LogRetention:InitialDelay", "1.00:00:00");
     }
 
     public async Task ResetDatabaseAsync()

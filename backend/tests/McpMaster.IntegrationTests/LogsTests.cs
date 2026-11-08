@@ -6,7 +6,9 @@ using McpMaster.Api.Data.Entities;
 using McpMaster.Api.Logs;
 using McpMaster.IntegrationTests.Fixtures;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using Xunit;
 
@@ -117,5 +119,34 @@ public class LogsTests(AppFactory factory) : IClassFixture<AppFactory>
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         (await db.ToolCallLogs.Select(l => l.ToolName).OrderBy(n => n).ToListAsync()).ShouldBe(["new", "recent"]);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_RunsPurgeShortlyAfterStart()
+    {
+        await SeedAsync(Log(DateTime.UtcNow.AddDays(-40), tool: "old"), Log(DateTime.UtcNow, tool: "new"));
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["LogRetention:InitialDelay"] = "00:00:00.050" }).Build();
+        var service = new LogRetentionService(factory.Services.GetRequiredService<IServiceScopeFactory>(), config, NullLogger<LogRetentionService>.Instance);
+
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            var names = new List<string>();
+            while (DateTime.UtcNow < deadline)
+            {
+                using var scope = factory.Services.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                names = await db.ToolCallLogs.Select(l => l.ToolName).ToListAsync();
+                if (names.Count == 1) break;
+                await Task.Delay(50);
+            }
+            names.ShouldBe(["new"]);
+        }
+        finally
+        {
+            await service.StopAsync(CancellationToken.None);
+        }
     }
 }
