@@ -19,6 +19,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\McpMaster.UnitTests\Apis\OpenApi\Specs\cutout-v1.json" Link="Specs\cutout-v1.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\McpMaster.Api\McpMaster.Api.csproj" />
   </ItemGroup>
 

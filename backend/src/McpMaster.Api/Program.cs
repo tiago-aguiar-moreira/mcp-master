@@ -13,6 +13,9 @@ builder.Services.AddDataProtection()
     .PersistKeysToDbContext<AppDbContext>();
 
 builder.Services.AddSingleton<ICredentialProtector, CredentialProtector>();
+builder.Services.AddHttpClient("spec");
+builder.Services.AddScoped<SpecFetcher>();
+builder.Services.AddScoped<ApiImportService>();
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -30,6 +33,7 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.MapGet("/api/health", () => new { ok = true });
+app.MapApisRoutes();
 
 app.Run();
 
