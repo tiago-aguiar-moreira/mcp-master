@@ -28,6 +28,18 @@ builder.Services.AddSingleton<IToolCallLogWriter, ToolCallLogWriter>();
 builder.Services.AddScoped<ToolExecutor>();
 builder.Services.AddScoped<SpecFetcher>();
 builder.Services.AddScoped<ApiImportService>();
+builder.Services.AddScoped<ServerToolResolver>();
+
+// Endpoint MCP stateless: servidor, instruções e tools são lidos do banco a cada requisição.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddMcpServer(o => o.ServerInfo = new() { Name = "mcp-master", Version = "1.0.0" })
+    .WithHttpTransport(o =>
+    {
+        o.Stateless = true;
+        o.ConfigureSessionOptions = McpEndpoint.ConfigureSessionAsync;
+    })
+    .WithListToolsHandler(McpEndpoint.ListToolsAsync)
+    .WithCallToolHandler(McpEndpoint.CallToolAsync);
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
@@ -46,6 +58,8 @@ using (var scope = app.Services.CreateScope())
 
 app.MapGet("/api/health", () => new { ok = true });
 app.MapApisRoutes();
+// McpTokenFilter é a única barreira de /mcp/{slug} (404 servidor inexistente/desativado, 401 token).
+app.MapMcp("/mcp/{slug}").AddEndpointFilter<IEndpointConventionBuilder, McpTokenFilter>();
 
 app.Run();
 
