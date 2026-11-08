@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using McpMaster.Api.Apis;
+using McpMaster.Api.Auth;
 using McpMaster.Api.Data;
 using McpMaster.Api.Logs;
 using McpMaster.Api.Mcp;
@@ -9,6 +10,10 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Em Production sem o guard completo a API ficaria aberta (Easy Auth em AllowAnonymous): falha na subida.
+AuthOptions.EnsureConfiguredFor(builder.Environment, builder.Configuration);
+builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOptions.SectionName));
 
 builder.Services.AddAppDbContext(builder.Configuration);
 builder.Services.AddDataProtection()
@@ -58,6 +63,9 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.MigrateAsync();
 }
+
+// Antes de arquivos estáticos/fallback do SPA e das rotas: decide quem passa.
+app.UseMiddleware<AccessGuardMiddleware>();
 
 app.MapGet("/api/health", () => new { ok = true });
 app.MapApisRoutes();
