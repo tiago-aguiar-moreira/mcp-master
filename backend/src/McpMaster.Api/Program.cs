@@ -26,6 +26,8 @@ foreach (var clientName in new[] { "spec", "downstream" })
 
 builder.Services.Configure<McpOptions>(builder.Configuration.GetSection("Mcp"));
 builder.Services.AddSingleton<IToolCallLogWriter, ToolCallLogWriter>();
+builder.Services.AddSingleton<LogRetentionService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<LogRetentionService>());
 builder.Services.AddScoped<ToolExecutor>();
 builder.Services.AddScoped<SpecFetcher>();
 builder.Services.AddScoped<ApiImportService>();
@@ -60,6 +62,7 @@ using (var scope = app.Services.CreateScope())
 app.MapGet("/api/health", () => new { ok = true });
 app.MapApisRoutes();
 app.MapServersRoutes();
+app.MapLogsRoutes();
 // McpTokenFilter é a única barreira de /mcp/{slug} (404 servidor inexistente/desativado, 401 token).
 app.MapMcp("/mcp/{slug}").AddEndpointFilter<IEndpointConventionBuilder, McpTokenFilter>();
 
