@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using McpMaster.Api.Apis;
 using McpMaster.Api.Data;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -8,8 +9,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddAppDbContext(builder.Configuration);
 builder.Services.AddDataProtection()
-    .SetApplicationName("McpMaster")
+    .SetApplicationName("mcp-master")
     .PersistKeysToDbContext<AppDbContext>();
+
+builder.Services.AddSingleton<ICredentialProtector, CredentialProtector>();
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
