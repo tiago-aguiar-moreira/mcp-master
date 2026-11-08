@@ -87,4 +87,13 @@ public class ToolRequestBuilderTests
         result.Request!.Headers.GetValues("X-Flag").ShouldBe(["true"]);
         result.Request.Headers.Contains("X-Other").ShouldBeFalse();
     }
+
+    [Fact]
+    public void Build_UnboundPathPlaceholder_ReturnsError()
+    {
+        var result = ToolRequestBuilder.Build("https://api.test", "GET", "/items/{id}", [], null);
+
+        result.Request.ShouldBeNull();
+        result.Error.ShouldBe("Parâmetro de caminho sem valor: id");
+    }
 }

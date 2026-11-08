@@ -60,6 +60,10 @@ public static class ToolRequestBuilder
             }
         }
 
+        var unbound = System.Text.RegularExpressions.Regex.Match(path, @"\{([^{}/]+)\}");
+        if (unbound.Success)
+            return new ToolRequestBuildResult(null, $"Parâmetro de caminho sem valor: {unbound.Groups[1].Value}");
+
         var url = baseUrl.TrimEnd('/') + path + (query.Count > 0 ? "?" + string.Join('&', query) : "");
         var request = new HttpRequestMessage(new HttpMethod(method.ToUpperInvariant()), url);
         foreach (var (headerName, headerValue) in headers)
