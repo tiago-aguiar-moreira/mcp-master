@@ -1,1 +1,17 @@
 .superpowers/
+
+# .NET
+**/bin/
+**/obj/
+**/.vs/
+**/*.csproj.user
+**/TestResults/
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Segredos locais
+.env
+.env.*
