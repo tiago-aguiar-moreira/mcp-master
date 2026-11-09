@@ -16,11 +16,24 @@ public class ToolRequestBuilderTests
     {
         var bindings = new[] { new ParameterBinding("id", ParameterLocation.Path, true) };
 
-        var result = ToolRequestBuilder.Build("https://api.test", "GET", "/items/{id}", bindings, Args("""{"id":"a/b c"}"""));
+        var result = ToolRequestBuilder.Build("https://api.test", "GET", "/items/{id}", bindings, Args("""{"id":"a/b c#d"}"""));
 
         result.Error.ShouldBeNull();
-        result.Request!.RequestUri!.OriginalString.ShouldBe("https://api.test/items/a%2Fb%20c");
+        result.Request!.RequestUri!.OriginalString.ShouldBe("https://api.test/items/a%2Fb%20c%23d");
         result.Request.Method.ShouldBe(HttpMethod.Get);
+    }
+
+    [Theory]
+    [InlineData(".")]
+    [InlineData("..")]
+    public void Build_DotSegmentPathValue_ReturnsError(string value)
+    {
+        var bindings = new[] { new ParameterBinding("id", ParameterLocation.Path, true) };
+
+        var result = ToolRequestBuilder.Build("https://api.test", "GET", "/items/{id}", bindings, Args($$"""{"id":"{{value}}"}"""));
+
+        result.Request.ShouldBeNull();
+        result.Error.ShouldBe($"Valor inválido para o parâmetro de caminho id: {value}");
     }
 
     [Fact]

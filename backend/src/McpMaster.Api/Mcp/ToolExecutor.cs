@@ -41,8 +41,11 @@ public sealed class ToolExecutor(
         var isError = true;
         try
         {
-            var built = ToolRequestBuilder.Build(api.BaseUrl, op.Method, op.PathTemplate,
-                BindingsSerializer.Deserialize(op.BindingsJson), args);
+            // Um header do spec com o nome da credencial nunca é aceito do LLM: só vale o valor configurado.
+            var bindings = BindingsSerializer.Deserialize(op.BindingsJson)
+                .Where(b => !IsCredentialHeader(b, api.CredentialHeaderName))
+                .ToList();
+            var built = ToolRequestBuilder.Build(api.BaseUrl, op.Method, op.PathTemplate, bindings, args);
             if (built.Request is null)
             {
                 text = built.Error ?? "Falha ao montar a requisição.";
@@ -129,6 +132,11 @@ public sealed class ToolExecutor(
             return ($"Falha de rede ao chamar {op.Method} {op.PathTemplate}: {ex.Message}", true);
         }
     }
+
+    internal static bool IsCredentialHeader(ParameterBinding binding, string? credentialHeaderName) =>
+        !string.IsNullOrWhiteSpace(credentialHeaderName)
+        && binding.In == ParameterLocation.Header
+        && string.Equals(binding.Name, credentialHeaderName, StringComparison.OrdinalIgnoreCase);
 
     private static bool IsTextual(string? mediaType) =>
         mediaType is null

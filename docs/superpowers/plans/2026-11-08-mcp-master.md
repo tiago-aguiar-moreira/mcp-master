@@ -34,7 +34,7 @@
 - **Parâmetro de path com caracteres especiais** (`/`, espaço, `#`): precisa ser escapado com `Uri.EscapeDataString`, não concatenado cru — teste na Task 5.
 - **Tipos "errados" vindos da LLM** (número como string, campo extra): repassar como veio; se a API devolver 400, a LLM recebe `isError` com o corpo do 400 para se corrigir — teste na Task 6.
 - **Reimportação com `operationId` renomeado**: a antiga vira `RemovedFromSpec` + desativada e some do `tools/list` mesmo se estava vinculada a um servidor; a nova entra desativada — teste na Task 4.
-- **Ferramenta desativada/removida/de servidor desativado chamada mesmo assim** (cliente com `tools/list` em cache): `isError` "Ferramenta não encontrada: {nome}", sem chamada HTTP — teste na Task 7.
+- **Ferramenta desativada/removida chamada mesmo assim** (cliente com `tools/list` em cache): `isError` "Ferramenta não encontrada: {nome}", sem chamada HTTP — teste na Task 7. O caso de **servidor desativado** não chega ao handler: o filtro de token responde HTTP 404 (spec §5.3), não `isError`.
 - **Colisão de nomes num servidor** (duas APIs com `listItems`, ou renomear uma operação para o nome de outra já vinculada ao mesmo servidor): rejeitar com 409 e mensagem clara — teste na Task 8.
 
 ---
@@ -373,6 +373,8 @@ O deploy é do GitHub Actions: cada push na `main` aplica o Bicep inteiro (idemp
 - [ ] **Step 4: Bootstrap e banco** — **pedir confirmação ao Tiago antes** (cria recursos pagos, App Registrations e role assignment): banco `mcpmaster` via `cutout\infra\shared-database\deploy.ps1`, depois `infra/bootstrap.ps1 -WhatIf`, mostrar o plano, e `infra/bootstrap.ps1`.
 - [ ] **Step 5: Primeiro deploy pelo GitHub Actions** — push na `main` (só depois dos testes locais verdes) → `cd.yml` verde. Expected: o run aplica o Bicep, publica a imagem e termina com `/api/health` 200.
 - [ ] **Step 6: Verificar em produção**:
+  - `curl -i -X POST https://<fqdn>/mcp/<slug> -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -H "Accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'` → **200** (o Easy Auth não pode barrar o Bearer `mcpm_…`).
+  - Anônimo: `curl -i -H "X-MS-CLIENT-PRINCIPAL-ID: <owner oid>" https://<fqdn>/api/apis` → **401**.
   - `curl -i https://<fqdn>/api/health` → 200.
   - `curl -i https://<fqdn>/api/apis` → 401.
   - `curl -i -H "X-MS-CLIENT-PRINCIPAL-ID: <ownerObjectId>" https://<fqdn>/api/apis` → **401** (header forjado não passa).

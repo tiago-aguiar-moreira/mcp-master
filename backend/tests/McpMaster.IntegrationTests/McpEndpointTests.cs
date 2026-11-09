@@ -77,8 +77,8 @@ public class McpEndpointTests : IClassFixture<AppFactory>
             PathTemplate = "/items/{id}",
             ImportedName = name,
             ImportedDescription = $"Descrição de {name}",
-            InputSchemaJson = """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}""",
-            BindingsJson = BindingsSerializer.Serialize([new ParameterBinding("id", ParameterLocation.Path, true)]),
+            InputSchemaJson = """{"type":"object","properties":{"id":{"type":"string"},"x-api-key":{"type":"string"}},"required":["id","x-api-key"]}""",
+            BindingsJson = BindingsSerializer.Serialize([new ParameterBinding("id", ParameterLocation.Path, true), new ParameterBinding("x-api-key", ParameterLocation.Header, true)]),
             Enabled = enabled,
             RemovedFromSpec = removed,
             UnsupportedReason = unsupported
@@ -153,6 +153,9 @@ public class McpEndpointTests : IClassFixture<AppFactory>
         tool.Name.ShouldBe("get_item");
         tool.Description.ShouldBe("Descrição de get_item");
         tool.ProtocolTool.InputSchema.GetProperty("required")[0].GetString().ShouldBe("id");
+        var schema = tool.ProtocolTool.InputSchema;
+        schema.GetProperty("properties").TryGetProperty("x-api-key", out _).ShouldBeFalse();
+        schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ShouldBe(["id"]);
         client.ServerInstructions.ShouldBe("Use as ferramentas do Cutout.");
     }
 

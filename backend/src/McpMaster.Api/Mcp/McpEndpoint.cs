@@ -1,4 +1,5 @@
 using System.Text.Json;
+using McpMaster.Api.Apis.OpenApi;
 using McpMaster.Api.Data.Entities;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -28,9 +29,32 @@ public static class McpEndpoint
             {
                 Name = op.ToolName,
                 Description = op.ToolDescription,
-                InputSchema = JsonElement.Parse(op.InputSchemaJson)
+                InputSchema = StripCredentialHeader(op)
             })]
         };
+    }
+
+    /// <summary>Remove do schema o header que o servidor injeta como credencial.</summary>
+    private static JsonElement StripCredentialHeader(ApiOperation op)
+    {
+        var credentialHeader = op.ApiSource?.CredentialHeaderName;
+        if (string.IsNullOrWhiteSpace(credentialHeader))
+            return JsonElement.Parse(op.InputSchemaJson);
+
+        var hidden = BindingsSerializer.Deserialize(op.BindingsJson)
+            .Where(b => ToolExecutor.IsCredentialHeader(b, credentialHeader))
+            .Select(b => b.Name)
+            .ToHashSet(StringComparer.Ordinal);
+        if (hidden.Count == 0)
+            return JsonElement.Parse(op.InputSchemaJson);
+
+        var schema = System.Text.Json.Nodes.JsonNode.Parse(op.InputSchemaJson)!.AsObject();
+        if (schema["properties"] is System.Text.Json.Nodes.JsonObject props)
+            foreach (var name in hidden) props.Remove(name);
+        if (schema["required"] is System.Text.Json.Nodes.JsonArray required)
+            for (var i = required.Count - 1; i >= 0; i--)
+                if (required[i]?.GetValue<string>() is { } n && hidden.Contains(n)) required.RemoveAt(i);
+        return JsonElement.Parse(schema.ToJsonString());
     }
 
     public static async ValueTask<CallToolResult> CallToolAsync(

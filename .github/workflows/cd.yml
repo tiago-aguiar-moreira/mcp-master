@@ -24,7 +24,8 @@ on:
 permissions:
   contents: read
 
-# Um deploy por vez; o que chega enquanto outro roda espera (o que está rodando nunca é cancelado no meio).
+# Um deploy por vez; o que está rodando nunca é cancelado no meio. Um push que chega enquanto outro roda fica
+# pendente, e um terceiro push cancela o pendente (vale o mais recente).
 concurrency:
   group: cd
   cancel-in-progress: false
@@ -101,8 +102,11 @@ jobs:
         env:
           ACR_NAME: ${{ steps.core.outputs.acr }}
         run: |
-          if az acr repository show -n "$ACR_NAME" --image "$REPOSITORY:$IMAGE_TAG" -o none 2>/dev/null; then
+          # Só "não encontrada" conta como imagem ausente; qualquer outro erro (permissão, rede) derruba o job.
+          if err="$(az acr repository show -n "$ACR_NAME" --image "$REPOSITORY:$IMAGE_TAG" -o none 2>&1 >/dev/null)"; then
             echo "found=true" >> "$GITHUB_OUTPUT"; echo "$REPOSITORY:$IMAGE_TAG já existe no ACR; não reconstrói."
+          elif ! grep -qiE 'not found|NAME_UNKNOWN|MANIFEST_UNKNOWN|does not exist' <<<"$err"; then
+            echo "::error::Falha ao consultar o ACR $ACR_NAME: $err"; exit 1
           elif [ "$ROLLBACK" = true ]; then
             echo "::error::Rollback: a imagem $REPOSITORY:$IMAGE_TAG não existe no ACR $ACR_NAME"; exit 1
           else
@@ -193,7 +197,7 @@ jobs:
           FQDN: ${{ steps.core.outputs.fqdn }}
         run: |
           url="https://$FQDN/api/health"
-          for attempt in $(seq 1 30); do
+          for attempt in $(seq 1 10); do
             code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$url" || true)"
             if [ "$code" = 200 ]; then
               echo "$url respondeu 200"

@@ -119,4 +119,31 @@ public class AccessGuardTests : IClassFixture<AppFactory>
         response.Headers.Location!.OriginalString
             .ShouldBe("/.auth/login/aad?post_login_redirect_uri=%2Fservers%3Ftab%3D1");
     }
+
+    [Fact]
+    public async Task Spa_DoubleSlashPath_RedirectTargetStaysLocal()
+    {
+        var response = await NoRedirectClient().GetAsync("http://localhost//evil.com/x");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        var location = response.Headers.Location!.OriginalString;
+        location.ShouldContain("post_login_redirect_uri=%2Fevil.com%2Fx");
+        location.ShouldNotContain("%2F%2F");
+    }
+
+    [Fact]
+    public async Task ApiHealthExtra_IsGuarded()
+    {
+        var response = await NoRedirectClient().GetAsync("/api/health/extra");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task McpPrefixLookalike_IsGuarded()
+    {
+        var response = await NoRedirectClient().GetAsync("/mcpx");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+    }
 }

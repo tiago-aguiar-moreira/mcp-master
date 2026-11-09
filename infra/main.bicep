@@ -133,6 +133,11 @@ resource apiAuth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = if (depl
     platform: { enabled: true }
     globalValidation: {
       unauthenticatedClientAction: 'AllowAnonymous'
+      // O token MCP viaja em Authorization: Bearer mcpm_...; o Easy Auth não deve tentar validá-lo como JWT.
+      excludedPaths: [
+        '/mcp/*'
+        '/api/health'
+      ]
     }
     identityProviders: {
       azureActiveDirectory: {

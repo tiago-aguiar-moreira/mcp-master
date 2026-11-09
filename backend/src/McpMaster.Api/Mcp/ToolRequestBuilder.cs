@@ -37,7 +37,11 @@ public static class ToolRequestBuilder
             switch (binding.In)
             {
                 case ParameterLocation.Path:
-                    path = path.Replace("{" + binding.Name + "}", Uri.EscapeDataString(ToText(value)));
+                    var pathValue = ToText(value);
+                    // Uri.EscapeDataString não codifica ".", e "." / ".." seriam colapsados pelo Uri.
+                    if (pathValue is "." or "..")
+                        return new ToolRequestBuildResult(null, $"Valor inválido para o parâmetro de caminho {binding.Name}: {pathValue}");
+                    path = path.Replace("{" + binding.Name + "}", Uri.EscapeDataString(pathValue));
                     break;
                 case ParameterLocation.Query:
                     var name = Uri.EscapeDataString(binding.Name);

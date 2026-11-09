@@ -135,6 +135,20 @@ public class ToolExecutorTests
     }
 
     [Fact]
+    public async Task Execute_SpecHeaderWithCredentialName_IsDropped_CredentialIsOnlyValue()
+    {
+        var writer = new CapturingWriter();
+        var (executor, handler) = Create((_, _) => Task.FromResult(Json("{}")), writer);
+        var op = Op(
+            bindings: [new ParameterBinding("id", ParameterLocation.Path, true), new ParameterBinding("x-api-key", ParameterLocation.Header, false)],
+            headerName: "X-Api-Key", protectedValue: new FakeProtector().Protect(Secret));
+
+        await executor.ExecuteAsync(Server(), op, Args("""{"id":"7","x-api-key":"llm-chosen"}"""), CancellationToken.None);
+
+        handler.Last!.Headers.GetValues("X-Api-Key").ShouldBe([Secret]);
+    }
+
+    [Fact]
     public async Task Execute_400_ReturnsIsErrorWithBody()
     {
         var writer = new CapturingWriter();

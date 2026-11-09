@@ -53,6 +53,19 @@ public class ApisTests(AppFactory factory) : IClassFixture<AppFactory>
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
 
+    [Theory]
+    [InlineData("X Api")]
+    [InlineData("X:Api")]
+    [InlineData("X-Api\u000d\u000aEvil")]
+    public async Task Create_InvalidCredentialHeaderName_Returns400(string headerName)
+    {
+        var client = factory.CreateClient();
+        var response = await client.PostAsJsonAsync("/api/apis",
+            new { name = "x", baseUrl = "https://x.test", credentialHeaderName = headerName });
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).ShouldContain("Nome de header de credencial inválido.");
+    }
+
     [Fact]
     public async Task PatchOperation_InvalidToolName_Returns400()
     {

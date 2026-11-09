@@ -28,7 +28,9 @@ public sealed class AccessGuardMiddleware(RequestDelegate next, IOptionsMonitor<
             return;
         }
 
-        var target = Uri.EscapeDataString($"{context.Request.PathBase}{path}{context.Request.QueryString}");
+        // "//host" viraria um redirect protocol-relative: o destino sempre começa com uma única "/".
+        var local = "/" + $"{context.Request.PathBase}{path}".TrimStart('/');
+        var target = Uri.EscapeDataString($"{local}{context.Request.QueryString}");
         context.Response.Redirect($"/.auth/login/aad?post_login_redirect_uri={target}");
     }
 

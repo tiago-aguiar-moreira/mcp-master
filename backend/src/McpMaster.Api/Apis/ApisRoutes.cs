@@ -129,8 +129,15 @@ public static class ApisRoutes
         if (!IsHttpUrl(body.BaseUrl)) return "baseUrl deve ser uma URL absoluta http ou https.";
         if (!string.IsNullOrWhiteSpace(body.SpecUrl) && !IsHttpUrl(body.SpecUrl)) return "specUrl deve ser uma URL absoluta http ou https.";
         if (body.TimeoutSeconds is < 1 or > 300) return "timeoutSeconds deve estar entre 1 e 300.";
+        if (!string.IsNullOrWhiteSpace(body.CredentialHeaderName)
+            && !HeaderToken.IsMatch(body.CredentialHeaderName.Trim()))
+            return "Nome de header de credencial inválido.";
         return null;
     }
+
+    // RFC 7230 tchar.
+    private static readonly System.Text.RegularExpressions.Regex HeaderToken =
+        new(@"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+\z", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private static bool IsHttpUrl(string? value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
