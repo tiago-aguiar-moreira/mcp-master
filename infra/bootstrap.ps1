@@ -69,12 +69,15 @@ if (-not $CutoutSecretsPath) {
 
 if (-not (Test-Native 'gh' @('auth', 'status'))) { throw 'gh não autenticado: rode gh auth login.' }
 Invoke-Gh repo view $Repository --json name -q .name | Out-Null
+# O token OIDC deste repositório traz os IDs imutáveis do dono e do repositório no subject.
+# Duas consultas simples: o Windows PowerShell tira as aspas internas de argumentos de executáveis.
+$repositoryIds = @((Invoke-Gh api "repos/$Repository" -q .owner.id), (Invoke-Gh api "repos/$Repository" -q .id))
 
 $subscription = Invoke-Az account show --query id -o tsv
 $tenant = Invoke-Az account show --query tenantId -o tsv
 $ownerObjectId = Invoke-Az ad signed-in-user show --query id -o tsv
 $groupScope = "/subscriptions/$subscription/resourceGroups/$ResourceGroup"
-$subject = Get-OidcSubject $Repository $Environment
+$subject = Get-OidcSubject $Repository $Environment $repositoryIds[0] $repositoryIds[1]
 
 if (-not (Test-Path $CutoutSecretsPath)) { throw "Segredos locais do Cutout não encontrados em $CutoutSecretsPath (use -CutoutSecretsPath)." }
 $cutoutSecrets = Get-Content $CutoutSecretsPath -Raw | ConvertFrom-Json

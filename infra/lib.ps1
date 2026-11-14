@@ -111,11 +111,17 @@ function New-DbConnectionString([string]$HostName, [string]$Database, [string]$U
     return "Host=$HostName;Port=5432;Database=$Database;Username=$Username;Password=$Password;Ssl Mode=Require"
 }
 
-function Get-OidcSubject([string]$Repository, [string]$Environment) {
+function Get-OidcSubject([string]$Repository, [string]$Environment, [string]$OwnerId = '', [string]$RepositoryId = '') {
     # Subject do token do GitHub Actions num job com "environment:": só esse environment do repositório entra no Azure.
+    # Repositórios novos do GitHub emitem o subject com os IDs imutáveis do dono e do repositório
+    # (repo:dono@123/nome@456:environment:x; use_immutable_subject em actions/oidc/customization/sub); com os IDs
+    # informados, é esse o formato devolvido.
     if ($Repository -notmatch '^[^/\s]+/[^/\s]+$') { throw "Repositório inválido: '$Repository' (use dono/nome)." }
     if (-not $Environment) { throw 'Environment vazio.' }
-    return "repo:${Repository}:environment:$Environment"
+    if (-not $OwnerId -and -not $RepositoryId) { return "repo:${Repository}:environment:$Environment" }
+    if ($OwnerId -notmatch '^\d+$' -or $RepositoryId -notmatch '^\d+$') { throw 'IDs do dono e do repositório devem ser numéricos.' }
+    $owner, $name = $Repository -split '/', 2
+    return "repo:${owner}@${OwnerId}/${name}@${RepositoryId}:environment:$Environment"
 }
 
 function Assert-PostgresIdentifier([string]$Name) {

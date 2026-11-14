@@ -22,6 +22,13 @@ Describe 'Get-OidcSubject' {
     It 'restringe ao environment do repositório' {
         Get-OidcSubject 'tiago-aguiar-moreira/mcp-master' 'production' | Should Be 'repo:tiago-aguiar-moreira/mcp-master:environment:production'
     }
+    It 'usa o formato com IDs imutáveis quando os IDs do dono e do repositório são informados' {
+        Get-OidcSubject 'tiago-aguiar-moreira/mcp-master' 'production' '26027121' '1450569182' |
+            Should Be 'repo:tiago-aguiar-moreira@26027121/mcp-master@1450569182:environment:production'
+    }
+    It 'recusa ID não numérico' {
+        { Get-OidcSubject 'tiago-aguiar-moreira/mcp-master' 'production' 'abc' '1450569182' } | Should Throw
+    }
     It 'recusa repositório sem dono' {
         { Get-OidcSubject 'mcp-master' 'production' } | Should Throw
     }
