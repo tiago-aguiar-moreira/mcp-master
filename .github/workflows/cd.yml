@@ -7,6 +7,7 @@
 #
 # Configuração (criada uma vez por infra/bootstrap.ps1; OIDC, sem segredo do Azure, só do environment production):
 #   variables  AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP, AUTH_CLIENT_ID, OWNER_OBJECT_ID
+#              CUSTOM_DOMAIN (opcional; só depois dos registros CNAME e TXT asuid no DNS)
 #   secrets    (environment production) DB_CONNECTION, AUTH_CLIENT_SECRET
 name: cd
 
@@ -142,18 +143,37 @@ jobs:
           AUTH_CLIENT_SECRET: ${{ secrets.AUTH_CLIENT_SECRET }}
           AUTH_CLIENT_ID: ${{ vars.AUTH_CLIENT_ID }}
           OWNER_OBJECT_ID: ${{ vars.OWNER_OBJECT_ID }}
+          CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
         run: |
           set -euo pipefail
           file="$RUNNER_TEMP/app.parameters.json"
           trap 'rm -f "$file"' EXIT
-          jq -n --arg image "$IMAGE" --arg db "$DB_CONNECTION" --arg clientId "$AUTH_CLIENT_ID" \
-                --arg secret "$AUTH_CLIENT_SECRET" --arg owner "$OWNER_OBJECT_ID" \
-            '{"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
-              contentVersion: "1.0.0.0",
-              parameters: {deployApp: {value: true}, image: {value: $image}, dbConnection: {value: $db},
-                           authClientId: {value: $clientId}, authClientSecret: {value: $secret},
-                           ownerObjectId: {value: $owner}}}' > "$file"
-          az deployment group create -g "$RESOURCE_GROUP" -n mcpmaster-app -f infra/main.bicep -p "@$file" -o none
+          deploy() {
+            jq -n --arg image "$IMAGE" --arg db "$DB_CONNECTION" --arg clientId "$AUTH_CLIENT_ID" \
+                  --arg secret "$AUTH_CLIENT_SECRET" --arg owner "$OWNER_OBJECT_ID" \
+                  --arg domain "$CUSTOM_DOMAIN" --argjson ready "$1" \
+              '{"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+                contentVersion: "1.0.0.0",
+                parameters: {deployApp: {value: true}, image: {value: $image}, dbConnection: {value: $db},
+                             authClientId: {value: $clientId}, authClientSecret: {value: $secret},
+                             ownerObjectId: {value: $owner}, customDomain: {value: $domain},
+                             customDomainCertificateReady: {value: $ready}}}' > "$file"
+            az deployment group create -g "$RESOURCE_GROUP" -n mcpmaster-app -f infra/main.bicep -p "@$file" -o none
+          }
+          # Domínio próprio em duas fases (ver main.bicep): sem o certificado, o primeiro deploy adiciona o domínio
+          # sem TLS e emite o certificado; o segundo passa a usá-lo.
+          ready=false
+          if [ -n "$CUSTOM_DOMAIN" ]; then
+            certs="https://management.azure.com/subscriptions/$(az account show --query id -o tsv)/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.App/managedEnvironments/mcpmaster-env/managedCertificates?api-version=2024-03-01"
+            count="$(az rest --method get --url "$certs" \
+              --query "length(value[?properties.subjectName=='$CUSTOM_DOMAIN' && properties.provisioningState=='Succeeded'])" -o tsv)"
+            if [ "$count" -gt 0 ]; then ready=true; fi
+          fi
+          if [ -n "$CUSTOM_DOMAIN" ] && [ "$ready" = false ]; then
+            echo "Certificado de $CUSTOM_DOMAIN ainda não existe: adiciona o domínio e emite o certificado."
+            deploy false
+          fi
+          deploy true
           echo "Implantado: $IMAGE"
 
       # No modo Single, a revisão antiga só sai quando a nova fica pronta: se a nova não fica, a antiga segue no ar

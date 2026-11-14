@@ -49,6 +49,9 @@ param(
     [string]$DatabaseUser = 'mcpmaster_app',
     [string]$PsqlPath = 'psql',
     [switch]$RotateDatabasePassword,
+    # Domínio próprio (CNAME e TXT asuid já no DNS). Vai para a variable CUSTOM_DOMAIN do cd.yml e para o redirect do
+    # Easy Auth. Tem padrão: rodar sem ele não pode tirar o domínio do login.
+    [string]$CustomDomain = 'mcpmaster.tiagoaguiardev.com.br',
     [string]$CutoutSecretsPath = '',
     [string]$EasyAuthAppName = 'mcpmaster-easyauth',
     [string]$GitHubAppName = 'mcpmaster-github',
@@ -86,7 +89,7 @@ if (-not $cutoutSecrets.PSObject.Properties['sharedPostgresPassword']) { throw "
 $sharedDb = Invoke-Az deployment group show -g $SharedDatabaseResourceGroup -n shared-database `
     --query '{server: properties.outputs.serverName.value, fqdn: properties.outputs.fqdn.value, login: properties.outputs.administratorLogin.value}' -o json | ConvertFrom-Json
 if (-not $sharedDb.fqdn) { throw "Deployment shared-database sem a saída fqdn em $SharedDatabaseResourceGroup." }
-$databaseExists = Test-Native 'az' @('postgres', 'flexible-server', 'db', 'show', '-g', $SharedDatabaseResourceGroup, '-s', $sharedDb.server, '-d', $DatabaseName, '-o', 'none')
+$databaseExists = Test-Native 'az' @('postgres', 'flexible-server', 'db', 'show', '-g', $SharedDatabaseResourceGroup, '-s', $sharedDb.server, '-n', $DatabaseName, '-o', 'none')
 
 if (-not (Test-Native $PsqlPath @('--version'))) { throw "psql não encontrado em '$PsqlPath' (use -PsqlPath)." }
 $adminPassword = $cutoutSecrets.sharedPostgresPassword
@@ -126,7 +129,7 @@ Write-Host "  4. identidade do CD   app registration $GitHubAppName ($(Show-Stat
 Write-Host "                        papel Contributor em $groupScope"
 Write-Host "  5. GitHub $Repository"
 Write-Host "                        environment $Environment ($(Show-State $environmentExists)), só a branch $Branch"
-Write-Host "                        variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP=$ResourceGroup, AUTH_CLIENT_ID, OWNER_OBJECT_ID"
+Write-Host "                        variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP=$ResourceGroup, AUTH_CLIENT_ID, OWNER_OBJECT_ID$(if ($CustomDomain) { ", CUSTOM_DOMAIN=$CustomDomain" })"
 $dbConnectionPlan = if ($passwordMode -eq 'keep') { 'mantido (a senha do usuário não muda)' } else { "gravar (banco $DatabaseName, usuário $DatabaseUser)" }
 Write-Host "                        secret DB_CONNECTION: $dbConnectionPlan"
 Write-Host "                        secret AUTH_CLIENT_SECRET: $(if ($RotateAuthSecret -or -not $hasAuthSecret) { 'gerar' } else { 'mantido' })"
@@ -169,7 +172,11 @@ if (-not $easyAuthAppId) {
     $easyAuthAppId = Invoke-Az ad app create --display-name $EasyAuthAppName --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv
     Write-Host "Criada: $easyAuthAppId"
 }
-Invoke-Az ad app update --id $easyAuthAppId --web-redirect-uris (Get-EasyAuthRedirectUri $apiFqdn) --enable-id-token-issuance true | Out-Null
+# O login volta para o mesmo endereço em que começou: o padrão (*.azurecontainerapps.io) e o domínio próprio.
+$redirectUris = @(Get-EasyAuthRedirectUri $apiFqdn)
+if ($CustomDomain) { $redirectUris += Get-EasyAuthRedirectUri $CustomDomain }
+Invoke-Az ad app update --id $easyAuthAppId --web-redirect-uris @redirectUris --enable-id-token-issuance true | Out-Null
+Write-Host "Redirects do Easy Auth: $($redirectUris -join ', ')"
 $easyAuthSp = Invoke-Az ad sp list --filter "appId eq '$easyAuthAppId'" --query '[0].id' -o tsv
 if (-not $easyAuthSp) { Invoke-Az ad sp create --id $easyAuthAppId -o none | Out-Null }
 
@@ -232,6 +239,8 @@ $variables = [ordered]@{
     AUTH_CLIENT_ID        = $easyAuthAppId
     OWNER_OBJECT_ID       = $ownerObjectId
 }
+# O GitHub não aceita variable vazia: sem domínio próprio, CUSTOM_DOMAIN fica ausente e o cd.yml a trata como vazia.
+if ($CustomDomain) { $variables['CUSTOM_DOMAIN'] = $CustomDomain }
 foreach ($name in $variables.Keys) { Invoke-Gh variable set $name -R $Repository --body $variables[$name] | Out-Null }
 Write-Host "Variables gravadas: $($variables.Keys -join ', ')."
 

@@ -29,6 +29,8 @@ Azure Container Apps (`mcpmaster-rg`), com o Postgres compartilhado do Cutout (b
 .\infra\bootstrap.ps1           # banco e usuário, resource group, núcleo, Easy Auth, identidade OIDC do CD e configuração do GitHub
 ```
 
+**Domínio próprio.** `https://mcpmaster.tiagoaguiardev.com.br` (padrão do `-CustomDomain` do bootstrap). No DNS: CNAME `mcpmaster` → FQDN da app e TXT `asuid.mcpmaster` → `customDomainVerificationId` (saída do Bicep). O bootstrap grava a variable `CUSTOM_DOMAIN` e põe o domínio no redirect do Easy Auth; o `cd.yml` adiciona o domínio e emite o certificado gerenciado na primeira vez (duas fases) e depois só o reaplica. O endereço `*.azurecontainerapps.io` continua funcionando.
+
 A senha do `mcpmaster_app` é gerada quando o usuário é criado e não muda ao rodar o bootstrap de novo. Para trocá-la: `.\infra\bootstrap.ps1 -RotateDatabasePassword` e, logo depois, `gh workflow run cd.yml` (a API só volta a conectar com a revisão nova).
 
 **Deploy.** Push na `main` faz o deploy (`.github/workflows/cd.yml`): testes, Bicep, imagem `mcpmaster-api:<sha>` no ACR, revisão nova e `/api/health` 200.

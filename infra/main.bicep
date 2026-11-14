@@ -26,6 +26,17 @@ param authClientSecret string = ''
 @description('Object ID (Entra) do único usuário que entra no painel.')
 param ownerObjectId string = ''
 
+// O certificado gerenciado só é emitido se o DNS já existir: CNAME <sub> → FQDN da app e TXT asuid.<sub> com o
+// customDomainVerificationId (saída deste Bicep). Crie os dois registros antes de preencher este parâmetro.
+@description('Domínio próprio da API (ex.: mcpmaster.tiagoaguiardev.com.br). Vazio: só o endereço padrão.')
+param customDomain string = ''
+
+// O Container Apps só emite o certificado para um hostname já adicionado a uma app do ambiente. Por isso o vínculo
+// tem duas fases: com false, a app recebe o domínio sem TLS (Disabled) e o certificado é emitido; com true, a app
+// passa a usar o certificado (SniEnabled). O cd.yml descobre a fase e reaplica com true quando preciso.
+@description('true quando o certificado gerenciado de customDomain já existe (Succeeded) no ambiente.')
+param customDomainCertificateReady bool = false
+
 @description('Tag de todos os recursos do MCP Master (filtro de custo por projeto).')
 param tags object = {
   application: 'mcpmaster'
@@ -33,6 +44,22 @@ param tags object = {
 
 var suffix = uniqueString(resourceGroup().id)
 var apiAppName = 'mcpmaster-api'
+var hasCustomDomain = !empty(customDomain)
+var managedCertificateName = 'mcpmaster-cert-${take(uniqueString(customDomain), 8)}'
+var customDomains = hasCustomDomain
+  ? [
+      customDomainCertificateReady
+        ? {
+            name: customDomain
+            bindingType: 'SniEnabled'
+            certificateId: '${env.id}/managedCertificates/${managedCertificateName}'
+          }
+        : {
+            name: customDomain
+            bindingType: 'Disabled'
+          }
+    ]
+  : []
 
 resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: 'mcpmaster-logs'
@@ -86,6 +113,7 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
         external: true
         targetPort: 8080
         allowInsecure: false
+        customDomains: customDomains
       }
       registries: [
         {
@@ -159,6 +187,21 @@ resource apiAuth 'Microsoft.App/containerApps/authConfigs@2024-03-01' = if (depl
   }
 }
 
+// Validação por CNAME: o registro CNAME precisa apontar direto para apiFqdn (sem proxy intermediário).
+resource managedCertificate 'Microsoft.App/managedEnvironments/managedCertificates@2024-03-01' = if (deployApp && hasCustomDomain) {
+  parent: env
+  name: managedCertificateName
+  location: location
+  tags: tags
+  properties: {
+    subjectName: customDomain
+    domainControlValidation: 'CNAME'
+  }
+  // O hostname precisa estar na app antes da emissão.
+  dependsOn: [ api ]
+}
+
 output acrName string = acr.name
 output acrLoginServer string = acr.properties.loginServer
 output apiFqdn string = apiFqdn
+output customDomainVerificationId string = env.properties.customDomainConfiguration.customDomainVerificationId
