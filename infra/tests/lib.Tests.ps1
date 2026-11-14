@@ -36,3 +36,57 @@ Describe 'Get-EasyAuthRedirectUri' {
         { Get-EasyAuthRedirectUri '' } | Should Throw
     }
 }
+
+Describe 'Assert-PostgresIdentifier' {
+    It 'aceita nomes do projeto' {
+        Assert-PostgresIdentifier 'mcpmaster_app' | Should Be 'mcpmaster_app'
+    }
+    It 'recusa aspas, espaço, maiúscula e nome vazio' {
+        { Assert-PostgresIdentifier 'a"b' } | Should Throw
+        { Assert-PostgresIdentifier 'a b' } | Should Throw
+        { Assert-PostgresIdentifier 'McpMaster' } | Should Throw
+        { Assert-PostgresIdentifier '' } | Should Throw
+    }
+}
+
+Describe 'New-DatabasePassword' {
+    It 'gera 32 caracteres alfanuméricos (aceitos pela connection string)' {
+        $password = New-DatabasePassword
+        $password | Should Match '^[A-Za-z0-9]{32}$'
+        { New-DbConnectionString 'h' 'd' 'u' $password } | Should Not Throw
+    }
+    It 'não repete a senha' {
+        New-DatabasePassword | Should Not Be (New-DatabasePassword)
+    }
+}
+
+Describe 'Get-DatabaseUserSql' {
+    It 'create: cria o usuário com a senha da variável de ambiente, sem a senha no texto' {
+        $sql = Get-DatabaseUserSql 'mcpmaster' 'mcpmaster_app' 'create'
+        $sql | Should Match ([regex]::Escape('\getenv app_password MCPMASTER_DB_PASSWORD'))
+        $sql | Should Match ([regex]::Escape("CREATE ROLE `"mcpmaster_app`" LOGIN PASSWORD :'app_password';"))
+    }
+    It 'rotate: só troca a senha' {
+        $sql = Get-DatabaseUserSql 'mcpmaster' 'mcpmaster_app' 'rotate'
+        $sql | Should Match ([regex]::Escape("ALTER ROLE `"mcpmaster_app`" WITH LOGIN PASSWORD :'app_password';"))
+        $sql | Should Not Match 'CREATE ROLE'
+    }
+    It 'keep: não mexe na senha' {
+        $sql = Get-DatabaseUserSql 'mcpmaster' 'mcpmaster_app' 'keep'
+        $sql | Should Not Match 'getenv'
+        $sql | Should Not Match 'PASSWORD'
+    }
+    It 'passa a posse do banco e das tabelas ao usuário e tira o CONNECT do PUBLIC só neste banco' {
+        $sql = Get-DatabaseUserSql 'mcpmaster' 'mcpmaster_app' 'keep'
+        $sql | Should Match ([regex]::Escape('GRANT "mcpmaster_app" TO CURRENT_USER WITH INHERIT TRUE, SET TRUE;'))
+        $sql | Should Match ([regex]::Escape('ALTER DATABASE "mcpmaster" OWNER TO "mcpmaster_app";'))
+        $sql | Should Match ([regex]::Escape('REVOKE ALL ON DATABASE "mcpmaster" FROM PUBLIC;'))
+        $sql | Should Match ([regex]::Escape('GRANT USAGE, CREATE ON SCHEMA public TO "mcpmaster_app";'))
+        $sql | Should Match ([regex]::Escape("'mcpmaster_app'::regrole"))
+        $sql | Should Not Match 'cutout'
+    }
+    It 'recusa identificador inválido' {
+        { Get-DatabaseUserSql 'mcpmaster; drop' 'mcpmaster_app' 'keep' } | Should Throw
+        { Get-DatabaseUserSql 'mcpmaster' 'x"' 'keep' } | Should Throw
+    }
+}

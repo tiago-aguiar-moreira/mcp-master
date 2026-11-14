@@ -20,14 +20,16 @@ dotnet test backend/McpMaster.slnx       # os de integração usam Testcontainer
 
 ## Deploy
 
-Azure Container Apps (`mcpmaster-rg`), com o Postgres compartilhado do Cutout (banco `mcpmaster`). Quem implanta é o GitHub Actions; na máquina só roda, uma vez, o bootstrap.
+Azure Container Apps (`mcpmaster-rg`), com o Postgres compartilhado do Cutout (banco `mcpmaster`). O banco é criado pelo próprio bootstrap (`infra/database.bicep`, só o banco; o servidor é do Cutout e não é alterado), e a API conecta com o usuário próprio `mcpmaster_app`, dono do banco e das tabelas, sem acesso aos bancos das outras aplicações. Quem implanta é o GitHub Actions; na máquina só roda, uma vez, o bootstrap.
 
-**Bootstrap (uma vez).** Pré-requisitos: `az login` com uma conta administradora (cria app registrations e atribui papel na assinatura), `gh auth login` com admin no repositório, os segredos locais do Cutout (`cutout\infra\.deploy.local.json`, com `sharedPostgresPassword`) e o banco `mcpmaster` criado por `cutout\infra\shared-database\deploy.ps1`.
+**Bootstrap (uma vez).** Pré-requisitos: `az login` com uma conta administradora (cria app registrations e atribui papel na assinatura), `gh auth login` com admin no repositório, os segredos locais do Cutout (`cutout\infra\.deploy.local.json`, com `sharedPostgresPassword`), `psql` 15+ (`-PsqlPath`, se não estiver no PATH) e o IP da máquina liberado no firewall do servidor.
 
 ```powershell
 .\infra\bootstrap.ps1 -WhatIf   # mostra o plano, não altera nada
-.\infra\bootstrap.ps1           # resource group, núcleo, Easy Auth, identidade OIDC do CD e configuração do GitHub
+.\infra\bootstrap.ps1           # banco e usuário, resource group, núcleo, Easy Auth, identidade OIDC do CD e configuração do GitHub
 ```
+
+A senha do `mcpmaster_app` é gerada quando o usuário é criado e não muda ao rodar o bootstrap de novo. Para trocá-la: `.\infra\bootstrap.ps1 -RotateDatabasePassword` e, logo depois, `gh workflow run cd.yml` (a API só volta a conectar com a revisão nova).
 
 **Deploy.** Push na `main` faz o deploy (`.github/workflows/cd.yml`): testes, Bicep, imagem `mcpmaster-api:<sha>` no ACR, revisão nova e `/api/health` 200.
 

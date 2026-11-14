@@ -40,7 +40,7 @@ function Invoke-WithTempFile([string]$Content, [scriptblock]$Command) {
         [System.IO.File]::WriteAllText($file, $Content)
         return & $Command $file
     }
-    finally { Remove-Item $file -ErrorAction SilentlyContinue }
+    finally { Remove-Item $file -ErrorAction SilentlyContinue -WhatIf:$false }
 }
 
 function Invoke-Deployment([string]$ResourceGroup, [string]$Name, [string]$Template, [hashtable]$Parameters) {
@@ -59,12 +59,44 @@ function Invoke-Deployment([string]$ResourceGroup, [string]$Name, [string]$Templ
 
 function Set-GitHubSecret([string]$Repository, [string]$Environment, [string]$Name, [string]$Value) {
     # O valor vai pela entrada padrão do gh (que tira a quebra de linha final), nunca pela linha de comando.
+    # O Windows PowerShell escreve na entrada padrão de executáveis com o [Console]::InputEncoding: num terminal em que
+    # ele é UTF-8 com BOM, o BOM entra no começo do secret (no Sales Pulse, o Npgsql recusou "﻿Host"). Fixa UTF-8
+    # sem BOM (também no $OutputEncoding) durante o envio e restaura depois.
     if (-not $Value) { throw "Valor vazio para o secret $Name." }
+    $utf8 = New-Object System.Text.UTF8Encoding $false
     $previous = $ErrorActionPreference
+    $previousOutput = $OutputEncoding
+    $previousInput = $null
+    try { $previousInput = [Console]::InputEncoding; [Console]::InputEncoding = $utf8 } catch { $previousInput = $null }
     $ErrorActionPreference = 'Continue'
-    try { $Value | & gh secret set $Name -R $Repository --env $Environment 2>&1 | ForEach-Object { Write-Host "$_" } }
-    finally { $ErrorActionPreference = $previous }
+    try {
+        $OutputEncoding = $utf8
+        $Value | & gh secret set $Name -R $Repository --env $Environment 2>&1 | ForEach-Object { Write-Host "$_" }
+    }
+    finally {
+        $ErrorActionPreference = $previous
+        $OutputEncoding = $previousOutput
+        if ($previousInput) { try { [Console]::InputEncoding = $previousInput } catch { } }
+    }
     if ($LASTEXITCODE -ne 0) { throw "gh secret set $Name falhou (exit $LASTEXITCODE)" }
+}
+
+function Invoke-Psql([string]$Psql, [string]$HostName, [string]$Database, [string]$User, [string]$Password, [string]$Sql,
+    [hashtable]$Environment = @{}) {
+    # Roda SQL no Postgres compartilhado como $User. A senha vai por PGPASSWORD e o SQL por arquivo temporário: nada de
+    # segredo na linha de comando. Segredos usados pelo SQL entram por variável de ambiente (\getenv no psql 15+).
+    $vars = @{ PGPASSWORD = $Password; PGSSLMODE = 'require' } + $Environment
+    $saved = @{}
+    foreach ($name in $vars.Keys) { $saved[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $vars[$name]) }
+    $file = Join-Path ([System.IO.Path]::GetTempPath()) "mcpmaster-$([guid]::NewGuid()).sql"
+    try {
+        [System.IO.File]::WriteAllText($file, $Sql)
+        return Invoke-Native $Psql @('-X', '-q', '-At', '-v', 'ON_ERROR_STOP=1', '-h', $HostName, '-U', $User, '-d', $Database, '-f', $file)
+    }
+    finally {
+        Remove-Item $file -ErrorAction SilentlyContinue -WhatIf:$false
+        foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+    }
 }
 
 # --- Funções puras (testadas em infra/tests/lib.Tests.ps1) ------------------------------------------------------
@@ -84,6 +116,67 @@ function Get-OidcSubject([string]$Repository, [string]$Environment) {
     if ($Repository -notmatch '^[^/\s]+/[^/\s]+$') { throw "Repositório inválido: '$Repository' (use dono/nome)." }
     if (-not $Environment) { throw 'Environment vazio.' }
     return "repo:${Repository}:environment:$Environment"
+}
+
+function Assert-PostgresIdentifier([string]$Name) {
+    # Nomes de banco e de role entram no SQL entre aspas duplas: só minúsculas, dígitos e "_", como os do projeto.
+    if ($Name -cnotmatch '^[a-z_][a-z0-9_]{0,62}$') { throw "Identificador Postgres inválido: '$Name'." }
+    return $Name
+}
+
+function New-DatabasePassword {
+    # Senha do usuário da aplicação: 32 caracteres alfanuméricos do gerador criptográfico. Sem ";" ou "=", que
+    # quebrariam a connection string (New-DbConnectionString), e sem símbolos que exijam escape no SQL.
+    $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+    $bytes = New-Object byte[] 32
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) }
+    finally { $rng.Dispose() }
+    # 256 não é múltiplo de 62: o viés de módulo é pequeno e irrelevante para 32 caracteres (~190 bits).
+    return -join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] })
+}
+
+function Get-DatabaseUserSql([string]$Database, [string]$User, [ValidateSet('create', 'rotate', 'keep')][string]$Password) {
+    # SQL do usuário da aplicação, rodado como administrador do servidor no próprio banco. Idempotente.
+    # - create/rotate: a senha vem da variável de ambiente MCPMASTER_DB_PASSWORD (\getenv), nunca do texto do SQL.
+    # - O administrador vira membro do usuário (SET e INHERIT): no PG 16+ é preciso SET para transferir a posse, e o
+    #   INHERIT mantém o acesso do administrador às tabelas para consultas manuais.
+    # - O usuário vira dono do banco e de tudo no schema public: a aplicação aplica as migrations na subida.
+    # - No Azure, o schema public é do azure_pg_admin (não do dono do banco): o usuário recebe USAGE e CREATE nele,
+    #   o que as migrations e a transferência de posse das tabelas exigem. O dono do schema não muda.
+    # - Só este banco é tocado: o PUBLIC perde o CONNECT nele; os outros bancos do servidor não são alterados.
+    $db = Assert-PostgresIdentifier $Database
+    $role = Assert-PostgresIdentifier $User
+    $lines = @()
+    if ($Password -ne 'keep') {
+        $lines += '\getenv app_password MCPMASTER_DB_PASSWORD'
+        if ($Password -eq 'create') { $lines += "CREATE ROLE `"$role`" LOGIN PASSWORD :'app_password';" }
+        else { $lines += "ALTER ROLE `"$role`" WITH LOGIN PASSWORD :'app_password';" }
+    }
+    $lines += "GRANT `"$role`" TO CURRENT_USER WITH INHERIT TRUE, SET TRUE;"
+    $lines += "ALTER DATABASE `"$db`" OWNER TO `"$role`";"
+    $lines += "REVOKE ALL ON DATABASE `"$db`" FROM PUBLIC;"
+    $lines += "GRANT USAGE, CREATE ON SCHEMA public TO `"$role`";"
+    $lines += @"
+DO `$`$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+      AND c.relowner <> '$role'::regrole
+      -- Sequência de coluna identity/serial muda de dono junto com a tabela.
+      AND NOT (c.relkind = 'S' AND EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a', 'i')))
+  LOOP
+    EXECUTE format('ALTER %s public.%I OWNER TO %I',
+      CASE r.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'f' THEN 'FOREIGN TABLE'
+                     WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END,
+      r.relname, '$role');
+  END LOOP;
+END
+`$`$;
+"@
+    return ($lines -join "`n") + "`n"
 }
 
 function Get-EasyAuthRedirectUri([string]$Fqdn) {

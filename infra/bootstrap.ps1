@@ -5,6 +5,11 @@
 .DESCRIPTION
     Faz só o que exige uma conta de administrador (Entra e assinatura); o resto é do GitHub Actions, a cada push na main.
     Cria ou confere, nesta ordem:
+      0. O banco mcpmaster no Postgres compartilhado (database-shared-rg), pelo infra/database.bicep (deployment
+         mcpmaster-database), e o usuário próprio da aplicação (mcpmaster_app, por psql): dono do banco e das
+         tabelas, sem acesso aos bancos das outras aplicações. O servidor continua sendo do Cutout e não é alterado.
+         A senha do usuário é gerada só quando ele é criado ou com -RotateDatabasePassword; rodar de novo sem o
+         parâmetro mantém a senha e o DB_CONNECTION.
       1. O resource group mcpmaster-rg.
       2. O núcleo do infra/main.bicep (deployApp=false: logs, ambiente, ACR), que fixa o FQDN da API
          (mcpmaster-api.<defaultDomain do ambiente>).
@@ -15,18 +20,24 @@
          repo:<Repository>:environment:production e o papel Contributor só no mcpmaster-rg.
       5. O GitHub (gh): environment production restrito à branch main; variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
          AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP, AUTH_CLIENT_ID, OWNER_OBJECT_ID; secrets do environment DB_CONNECTION
-         (banco mcpmaster no Postgres compartilhado do Cutout) e AUTH_CLIENT_SECRET.
+         (usuário mcpmaster_app; gravado só com senha nova) e AUTH_CLIENT_SECRET.
 
-    Nenhum segredo é impresso nem gravado em arquivo versionado. A senha do Postgres compartilhado vem dos segredos
-    locais do Cutout (sharedPostgresPassword em cutout\infra\.deploy.local.json).
+    Nenhum segredo é impresso nem gravado em arquivo versionado. A senha do administrador do Postgres compartilhado
+    vem dos segredos locais do Cutout (sharedPostgresPassword em cutout\infra\.deploy.local.json) e só é usada aqui,
+    para criar o banco e o usuário: a aplicação conecta com o próprio usuário.
 
     Pré-requisitos: az login com uma conta que pode criar app registrations e atribuir papéis na assinatura (Owner);
-    gh auth login com admin no repositório; o banco mcpmaster criado por cutout\infra\shared-database\deploy.ps1.
+    gh auth login com admin no repositório; o servidor compartilhado (deployment shared-database do Cutout); psql 15+
+    (-PsqlPath) e o IP desta máquina liberado no firewall do servidor (regra dev-tiago-casa).
 
 .EXAMPLE
-    .\infra\bootstrap.ps1 -WhatIf
+    .\infra\bootstrap.ps1 -PsqlPath 'S:\tools\pgsql-17\bin\psql.exe' -WhatIf
 .EXAMPLE
-    .\infra\bootstrap.ps1
+    .\infra\bootstrap.ps1 -PsqlPath 'S:\tools\pgsql-17\bin\psql.exe'
+.EXAMPLE
+    .\infra\bootstrap.ps1 -PsqlPath 'S:\tools\pgsql-17\bin\psql.exe' -RotateDatabasePassword
+    Troca a senha do mcpmaster_app e grava o DB_CONNECTION novo. A API só volta a conectar depois do próximo deploy
+    (gh workflow run cd.yml): rode o deploy logo em seguida.
 #>
 [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param(
@@ -35,6 +46,9 @@ param(
     [string]$ResourceGroup = 'mcpmaster-rg',
     [string]$SharedDatabaseResourceGroup = 'database-shared-rg',
     [string]$DatabaseName = 'mcpmaster',
+    [string]$DatabaseUser = 'mcpmaster_app',
+    [string]$PsqlPath = 'psql',
+    [switch]$RotateDatabasePassword,
     [string]$CutoutSecretsPath = '',
     [string]$EasyAuthAppName = 'mcpmaster-easyauth',
     [string]$GitHubAppName = 'mcpmaster-github',
@@ -46,6 +60,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib.ps1')
 $mainBicep = Join-Path $PSScriptRoot 'main.bicep'
+$databaseBicep = Join-Path $PSScriptRoot 'database.bicep'
 if (-not $CutoutSecretsPath) {
     $CutoutSecretsPath = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'cutout\infra\.deploy.local.json'
 }
@@ -70,6 +85,14 @@ $sharedDb = Invoke-Az deployment group show -g $SharedDatabaseResourceGroup -n s
 if (-not $sharedDb.fqdn) { throw "Deployment shared-database sem a saída fqdn em $SharedDatabaseResourceGroup." }
 $databaseExists = Test-Native 'az' @('postgres', 'flexible-server', 'db', 'show', '-g', $SharedDatabaseResourceGroup, '-s', $sharedDb.server, '-d', $DatabaseName, '-o', 'none')
 
+if (-not (Test-Native $PsqlPath @('--version'))) { throw "psql não encontrado em '$PsqlPath' (use -PsqlPath)." }
+$adminPassword = $cutoutSecrets.sharedPostgresPassword
+$roleCount = Invoke-Psql $PsqlPath $sharedDb.fqdn 'postgres' $sharedDb.login $adminPassword `
+    "SELECT count(*) FROM pg_roles WHERE rolname = '$(Assert-PostgresIdentifier $DatabaseUser)';"
+$userExists = $roleCount -eq '1'
+$passwordMode = if (-not $userExists) { 'create' } elseif ($RotateDatabasePassword) { 'rotate' } else { 'keep' }
+$passwordPlan = @{ create = 'criar, com senha nova'; rotate = 'existe; trocar a senha'; keep = 'existe; senha mantida' }[$passwordMode]
+
 $groupExists = (Invoke-Az group exists -n $ResourceGroup) -eq 'true'
 $currentFqdn = $null
 if ($groupExists) {
@@ -90,6 +113,8 @@ if ($environmentExists) {
 function Show-State([bool]$exists) { if ($exists) { 'existe, conferir' } else { 'criar' } }
 
 Write-Host "Assinatura $subscription, tenant $tenant, dono (OWNER_OBJECT_ID) $ownerObjectId"
+Write-Host "  0. banco              $DatabaseName em $($sharedDb.server) ($SharedDatabaseResourceGroup): $(Show-State $databaseExists)"
+Write-Host "                        usuário ${DatabaseUser}: $passwordPlan; dono do banco e das tabelas"
 Write-Host "  1. resource group     $ResourceGroup ($Location): $(Show-State $groupExists)"
 Write-Host "  2. núcleo (Bicep)     mcpmaster-logs, mcpmaster-env, ACR Basic; FQDN da API: $(if ($currentFqdn) { $currentFqdn } else { '(conhecido depois do núcleo)' })"
 Write-Host "  3. Easy Auth          app registration $EasyAuthAppName ($(Show-State ([bool]$easyAuthAppId))), redirect /.auth/login/aad/callback"
@@ -99,16 +124,31 @@ Write-Host "                        papel Contributor em $groupScope"
 Write-Host "  5. GitHub $Repository"
 Write-Host "                        environment $Environment ($(Show-State $environmentExists)), só a branch $Branch"
 Write-Host "                        variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP=$ResourceGroup, AUTH_CLIENT_ID, OWNER_OBJECT_ID"
-Write-Host "                        secrets ($Environment) DB_CONNECTION (banco $DatabaseName em $($sharedDb.fqdn), usuário $($sharedDb.login)), AUTH_CLIENT_SECRET"
-if (-not $databaseExists) {
-    Write-Warning "O banco $DatabaseName não existe em $($sharedDb.server): rode antes cutout\infra\shared-database\deploy.ps1 (com 'mcpmaster' em databaseNames)."
-}
+$dbConnectionPlan = if ($passwordMode -eq 'keep') { 'mantido (a senha do usuário não muda)' } else { "gravar (banco $DatabaseName, usuário $DatabaseUser)" }
+Write-Host "                        secret DB_CONNECTION: $dbConnectionPlan"
+Write-Host "                        secret AUTH_CLIENT_SECRET: $(if ($RotateAuthSecret -or -not $hasAuthSecret) { 'gerar' } else { 'mantido' })"
 
 if (-not $PSCmdlet.ShouldProcess("$ResourceGroup / $Repository", 'criar ou conferir a infraestrutura e a configuração do deploy')) {
     Write-Host 'Nada foi alterado.'
     return
 }
-if (-not $databaseExists) { throw "O banco $DatabaseName não existe no servidor compartilhado $($sharedDb.server)." }
+
+# --- 0. Banco e usuário no servidor compartilhado ----------------------------------------------------------------
+# Deploy incremental: só o banco é declarado; o servidor e os outros bancos ficam como estão.
+Write-Host "==> 0. Banco $DatabaseName em $($sharedDb.server)"
+Invoke-Deployment $SharedDatabaseResourceGroup 'mcpmaster-database' $databaseBicep @{ serverName = $sharedDb.server; databaseName = $DatabaseName } | Out-Null
+
+Write-Host "==> 0. Usuário $DatabaseUser ($passwordPlan)"
+$newDbPassword = $null
+$sqlEnvironment = @{}
+if ($passwordMode -ne 'keep') {
+    $newDbPassword = New-DatabasePassword
+    $sqlEnvironment['MCPMASTER_DB_PASSWORD'] = $newDbPassword
+}
+Invoke-Psql $PsqlPath $sharedDb.fqdn $DatabaseName $sharedDb.login $adminPassword `
+    (Get-DatabaseUserSql $DatabaseName $DatabaseUser $passwordMode) $sqlEnvironment | Out-Null
+$sqlEnvironment = $null
+Write-Host "$DatabaseUser é dono de $DatabaseName e das tabelas."
 
 # --- 1. Resource group ------------------------------------------------------------------------------------------
 Write-Host "==> 1. Resource group $ResourceGroup"
@@ -192,18 +232,27 @@ $variables = [ordered]@{
 foreach ($name in $variables.Keys) { Invoke-Gh variable set $name -R $Repository --body $variables[$name] | Out-Null }
 Write-Host "Variables gravadas: $($variables.Keys -join ', ')."
 
-$dbConnection = New-DbConnectionString $sharedDb.fqdn $DatabaseName $sharedDb.login $cutoutSecrets.sharedPostgresPassword
-Set-GitHubSecret $Repository $Environment 'DB_CONNECTION' $dbConnection
+$written = @()
+if ($newDbPassword) {
+    $dbConnection = New-DbConnectionString $sharedDb.fqdn $DatabaseName $DatabaseUser $newDbPassword
+    Set-GitHubSecret $Repository $Environment 'DB_CONNECTION' $dbConnection
+    $dbConnection = $null
+    $newDbPassword = $null
+    $written += "DB_CONNECTION ($DatabaseUser)"
+}
 if ($RotateAuthSecret -or -not $hasAuthSecret) {
     # --append: um secret antigo continua válido até expirar ou ser removido no portal.
     $authClientSecret = Invoke-Az ad app credential reset --id $easyAuthAppId --append --display-name github-cd --years 2 --query password -o tsv
     Set-GitHubSecret $Repository $Environment 'AUTH_CLIENT_SECRET' $authClientSecret
     $authClientSecret = $null
-    Write-Host 'Secrets gravados: DB_CONNECTION, AUTH_CLIENT_SECRET (novo).'
+    $written += 'AUTH_CLIENT_SECRET (novo)'
 }
-else { Write-Host 'Secrets gravados: DB_CONNECTION (AUTH_CLIENT_SECRET mantido).' }
-$dbConnection = $null
+if (-not $written) { $written = @('nenhum') }
+Write-Host "Secrets gravados: $($written -join ', ')."
 
 Write-Host ''
+if ($passwordMode -eq 'rotate') {
+    Write-Host "A senha do $DatabaseUser mudou: a API só volta a conectar depois do deploy. Rode agora: gh workflow run cd.yml -R $Repository --ref $Branch"
+}
 Write-Host "Pronto. O próximo push na $Branch implanta a API em https://$apiFqdn (cd.yml)."
 Write-Host "Primeiro deploy sem push: gh workflow run cd.yml -R $Repository --ref $Branch"

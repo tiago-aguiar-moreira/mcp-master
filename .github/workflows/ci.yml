@@ -76,6 +76,7 @@ jobs:
         run: |
           az bicep install
           az bicep build -f infra/main.bicep --stdout > /dev/null
+          az bicep build -f infra/database.bicep --stdout > /dev/null
 
       # Os testes usam a sintaxe do Pester 3/4 (a do Windows PowerShell 5.1, onde o bootstrap roda).
       - name: Scripts (Pester)
