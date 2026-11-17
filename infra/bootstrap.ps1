@@ -11,13 +11,15 @@
          A senha do usuário é gerada só quando ele é criado ou com -RotateDatabasePassword; rodar de novo sem o
          parâmetro mantém a senha e o DB_CONNECTION.
       1. O resource group mcpmaster-rg.
-      2. O núcleo do infra/main.bicep (deployApp=false: logs, ambiente, ACR), que fixa o FQDN da API
+      2. O núcleo do infra/main.bicep (deployApp=false: logs, ambiente, identidade de pull), que fixa o FQDN da API
          (mcpmaster-api.<defaultDomain do ambiente>).
       3. A app registration do Easy Auth (mcpmaster-easyauth): redirect https://<fqdn>/.auth/login/aad/callback,
          emissão de ID token, service principal e client secret (gerado só se o GitHub ainda não o tem, ou com
          -RotateAuthSecret; vai direto para o secret AUTH_CLIENT_SECRET, sem passar por arquivo).
       4. A identidade do CD (mcpmaster-github): service principal, federated credential para
-         repo:<Repository>:environment:production e o papel Contributor só no mcpmaster-rg.
+         repo:<Repository>:environment:production e o papel Contributor só no mcpmaster-rg. Em seguida, o acesso ao
+         Container Registry compartilhado (infra/registry-access.ps1): AcrPull da identidade mcpmaster-registry-pull,
+         AcrPush e Reader do CD e a variable ACR_NAME.
       5. O GitHub (gh): environment production restrito à branch main; variables AZURE_CLIENT_ID, AZURE_TENANT_ID,
          AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP, AUTH_CLIENT_ID, OWNER_OBJECT_ID; secrets do environment DB_CONNECTION
          (usuário mcpmaster_app; gravado só com senha nova) e AUTH_CLIENT_SECRET.
@@ -122,11 +124,12 @@ Write-Host "Assinatura $subscription, tenant $tenant, dono (OWNER_OBJECT_ID) $ow
 Write-Host "  0. banco              $DatabaseName em $($sharedDb.server) ($SharedDatabaseResourceGroup): $(Show-State $databaseExists)"
 Write-Host "                        usuário ${DatabaseUser}: $passwordPlan; dono do banco e das tabelas"
 Write-Host "  1. resource group     $ResourceGroup ($Location): $(Show-State $groupExists)"
-Write-Host "  2. núcleo (Bicep)     mcpmaster-logs, mcpmaster-env, ACR Basic; FQDN da API: $(if ($currentFqdn) { $currentFqdn } else { '(conhecido depois do núcleo)' })"
+Write-Host "  2. núcleo (Bicep)     mcpmaster-logs, mcpmaster-env, identidade de pull; FQDN da API: $(if ($currentFqdn) { $currentFqdn } else { '(conhecido depois do núcleo)' })"
 Write-Host "  3. Easy Auth          app registration $EasyAuthAppName ($(Show-State ([bool]$easyAuthAppId))), redirect /.auth/login/aad/callback"
 Write-Host "                        client secret: $(if ($RotateAuthSecret -or -not $hasAuthSecret) { 'gerar e gravar em AUTH_CLIENT_SECRET' } else { 'mantido (já está no GitHub)' })"
 Write-Host "  4. identidade do CD   app registration $GitHubAppName ($(Show-State ([bool]$cdAppId))), federated credential $subject"
 Write-Host "                        papel Contributor em $groupScope"
+Write-Host "                        registry compartilhado (infra/registry-access.ps1): AcrPull da identidade de pull, AcrPush e Reader do CD, variable ACR_NAME"
 Write-Host "  5. GitHub $Repository"
 Write-Host "                        environment $Environment ($(Show-State $environmentExists)), só a branch $Branch"
 Write-Host "                        variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP=$ResourceGroup, AUTH_CLIENT_ID, OWNER_OBJECT_ID$(if ($CustomDomain) { ", CUSTOM_DOMAIN=$CustomDomain" })"
@@ -161,10 +164,10 @@ Write-Host "==> 1. Resource group $ResourceGroup"
 Invoke-Az group create -n $ResourceGroup -l $Location --tags application=mcpmaster -o none | Out-Null
 
 # --- 2. Núcleo ---------------------------------------------------------------------------------------------------
-Write-Host '==> 2. Núcleo (logs, ambiente, ACR)'
+Write-Host '==> 2. Núcleo (logs, ambiente, identidade de pull)'
 $core = Invoke-Deployment $ResourceGroup 'mcpmaster-core' $mainBicep @{ location = $Location; deployApp = $false }
 $apiFqdn = $core.apiFqdn.value
-Write-Host "FQDN da API: $apiFqdn (ACR $($core.acrName.value))"
+Write-Host "FQDN da API: $apiFqdn"
 
 # --- 3. Easy Auth ------------------------------------------------------------------------------------------------
 Write-Host "==> 3. App registration do Easy Auth ($EasyAuthAppName)"
@@ -220,6 +223,12 @@ for ($attempt = 0; $attempt -lt 12; $attempt++) {
 }
 if (-not $assigned) { throw "Não foi possível atribuir Contributor em $groupScope." }
 Write-Host "Contributor em $ResourceGroup conferido."
+
+# --- Registry compartilhado ----------------------------------------------------------------------------------------
+# AcrPull da identidade de pull, AcrPush e Reader do CD no registry e a variable ACR_NAME (infra/registry-access.ps1).
+Write-Host '==> Acesso ao Container Registry compartilhado'
+& (Join-Path $PSScriptRoot 'registry-access.ps1') -Repository $Repository -Location $Location -ResourceGroup $ResourceGroup `
+    -GitHubAppName $GitHubAppName -Confirm:$false
 
 # --- 5. GitHub ---------------------------------------------------------------------------------------------------
 Write-Host "==> 5. GitHub ($Repository)"

@@ -2,8 +2,10 @@
 // a cada push na main pelo .github/workflows/cd.yml; o infra/bootstrap.ps1 aplica só o núcleo, uma vez.
 // O Postgres é o servidor compartilhado do database-shared-rg (repositório do Cutout), banco "mcpmaster";
 // a connection string chega pronta (secret DB_CONNECTION do environment production do GitHub).
-//   deployApp=false → núcleo: logs, ambiente e ACR. Devolve o nome do ACR e o FQDN que a API terá.
+//   deployApp=false → núcleo: logs, ambiente e identidade de pull. Devolve o FQDN que a API terá.
 //   deployApp=true  → também a Container App e o Easy Auth (a imagem já precisa estar no ACR).
+// A imagem fica no Container Registry compartilhado do registry-shared-rg (repositório do Cutout, infra/shared-registry),
+// puxada com a identidade mcpmaster-registry-pull, que tem AcrPull nele (dado pelo infra/registry-access.ps1).
 
 param location string = resourceGroup().location
 
@@ -12,6 +14,9 @@ param deployApp bool = false
 
 @description('Imagem completa da API (<acr>.azurecr.io/mcpmaster-api:<sha>).')
 param image string = ''
+
+@description('Container Registry compartilhado de onde a app puxa a imagem (variable ACR_NAME do GitHub).')
+param registryName string = ''
 
 @description('Connection string do banco mcpmaster no Postgres compartilhado (SSL obrigatório).')
 @secure()
@@ -90,21 +95,22 @@ resource env 'Microsoft.App/managedEnvironments@2024-03-01' = {
 // Conhecido antes de a app existir: o redirect URI do Easy Auth depende dele.
 var apiFqdn = '${apiAppName}.${env.properties.defaultDomain}'
 
-resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
-  name: 'mcpmasteracr${suffix}'
+// Identidade com que a app puxa a imagem do registry compartilhado (sem usuário admin). O AcrPull no registry é dado
+// uma vez pelo infra/registry-access.ps1 (exige Owner; o CD só tem Contributor neste resource group).
+resource pullIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: 'mcpmaster-registry-pull'
   location: location
   tags: tags
-  sku: { name: 'Basic' }
-  properties: {
-    // A app puxa a imagem com o usuário admin (listCredentials): sem role assignment, o CD não precisa de RBAC.
-    adminUserEnabled: true
-  }
 }
 
 resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
   name: apiAppName
   location: location
   tags: tags
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${pullIdentity.id}': {} }
+  }
   properties: {
     managedEnvironmentId: env.id
     configuration: {
@@ -117,13 +123,11 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
       }
       registries: [
         {
-          server: acr.properties.loginServer
-          username: acr.listCredentials().username
-          passwordSecretRef: 'acr-password'
+          server: '${registryName}${environment().suffixes.acrLoginServer}'
+          identity: pullIdentity.id
         }
       ]
       secrets: [
-        { name: 'acr-password', value: acr.listCredentials().passwords[0].value }
         { name: 'db-connection', value: dbConnection }
         { name: 'microsoft-provider-authentication-secret', value: authClientSecret }
       ]
@@ -201,7 +205,5 @@ resource managedCertificate 'Microsoft.App/managedEnvironments/managedCertificat
   dependsOn: [ api ]
 }
 
-output acrName string = acr.name
-output acrLoginServer string = acr.properties.loginServer
 output apiFqdn string = apiFqdn
 output customDomainVerificationId string = env.properties.customDomainConfiguration.customDomainVerificationId

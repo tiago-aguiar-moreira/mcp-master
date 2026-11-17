@@ -35,4 +35,6 @@ A senha do `mcpmaster_app` é gerada quando o usuário é criado e não muda ao 
 
 **Deploy.** Push na `main` faz o deploy (`.github/workflows/cd.yml`): testes, Bicep, imagem `mcpmaster-api:<sha>` no ACR, revisão nova e `/api/health` 200.
 
+**Imagens.** Ficam no Container Registry compartilhado do `registry-shared-rg` (repositório do Cutout, `infra/shared-registry/`), sem usuário admin: a app puxa com a identidade `mcpmaster-registry-pull` (AcrPull) e o CD publica com AcrPush. O bootstrap dá esses acessos e grava a variable `ACR_NAME` chamando o `infra/registry-access.ps1`, que também roda sozinho.
+
 **Rollback.** `gh workflow run cd.yml -f image_tag=<sha>` implanta uma imagem já publicada (SHA completo do commit). `gh workflow run cd.yml` sem input volta para a `main`.

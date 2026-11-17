@@ -7,6 +7,7 @@
 #
 # Configuração (criada uma vez por infra/bootstrap.ps1; OIDC, sem segredo do Azure, só do environment production):
 #   variables  AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, RESOURCE_GROUP, AUTH_CLIENT_ID, OWNER_OBJECT_ID
+#              ACR_NAME (Container Registry compartilhado; gravada pelo infra/registry-access.ps1)
 #              CUSTOM_DOMAIN (opcional; só depois dos registros CNAME e TXT asuid no DNS)
 #   secrets    (environment production) DB_CONNECTION, AUTH_CLIENT_SECRET
 name: cd
@@ -50,6 +51,7 @@ jobs:
       id-token: write
     env:
       RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+      ACR_NAME: ${{ vars.ACR_NAME }}
       IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
       ROLLBACK: ${{ inputs.image_tag && 'true' || 'false' }}
       REPOSITORY: mcpmaster-api
@@ -63,7 +65,7 @@ jobs:
           HAS_AUTH_CLIENT_SECRET: ${{ secrets.AUTH_CLIENT_SECRET != '' }}
         run: |
           missing=""
-          for name in RESOURCE_GROUP AZURE_CLIENT_ID AUTH_CLIENT_ID OWNER_OBJECT_ID; do
+          for name in RESOURCE_GROUP ACR_NAME AZURE_CLIENT_ID AUTH_CLIENT_ID OWNER_OBJECT_ID; do
             [ -n "${!name}" ] || missing="$missing $name"
           done
           [ "$HAS_DB_CONNECTION" = true ] || missing="$missing DB_CONNECTION"
@@ -81,7 +83,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      # Garante logs, ambiente e ACR antes de publicar a imagem (idempotente).
+      # Garante logs, ambiente e identidade de pull antes de publicar a imagem (idempotente).
       - name: Núcleo (Bicep, deployApp=false)
         id: core
         run: |
@@ -90,12 +92,10 @@ jobs:
                   contentVersion: "1.0.0.0", parameters: {deployApp: {value: false}}}' > "$RUNNER_TEMP/core.parameters.json"
           outputs="$(az deployment group create -g "$RESOURCE_GROUP" -n mcpmaster-core -f infra/main.bicep \
             -p "@$RUNNER_TEMP/core.parameters.json" --query properties.outputs -o json)"
-          acr="$(jq -r .acrName.value <<<"$outputs")"
-          login_server="$(jq -r .acrLoginServer.value <<<"$outputs")"
           {
-            echo "acr=$acr"
+            echo "acr=$ACR_NAME"
             echo "fqdn=$(jq -r .apiFqdn.value <<<"$outputs")"
-            echo "image=$login_server/$REPOSITORY:$IMAGE_TAG"
+            echo "image=$ACR_NAME.azurecr.io/$REPOSITORY:$IMAGE_TAG"
           } >> "$GITHUB_OUTPUT"
 
       - name: Imagem já publicada?
@@ -149,12 +149,12 @@ jobs:
           file="$RUNNER_TEMP/app.parameters.json"
           trap 'rm -f "$file"' EXIT
           deploy() {
-            jq -n --arg image "$IMAGE" --arg db "$DB_CONNECTION" --arg clientId "$AUTH_CLIENT_ID" \
+            jq -n --arg image "$IMAGE" --arg registry "$ACR_NAME" --arg db "$DB_CONNECTION" --arg clientId "$AUTH_CLIENT_ID" \
                   --arg secret "$AUTH_CLIENT_SECRET" --arg owner "$OWNER_OBJECT_ID" \
                   --arg domain "$CUSTOM_DOMAIN" --argjson ready "$1" \
               '{"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
                 contentVersion: "1.0.0.0",
-                parameters: {deployApp: {value: true}, image: {value: $image}, dbConnection: {value: $db},
+                parameters: {deployApp: {value: true}, image: {value: $image}, registryName: {value: $registry}, dbConnection: {value: $db},
                              authClientId: {value: $clientId}, authClientSecret: {value: $secret},
                              ownerObjectId: {value: $owner}, customDomain: {value: $domain},
                              customDomainCertificateReady: {value: $ready}}}' > "$file"
