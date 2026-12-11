@@ -152,6 +152,26 @@ public class ApiImportTests(AppFactory factory) : IClassFixture<AppFactory>
         (await OpsAsync(client, apiId)).Single().RequiresApproval.ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task PatchRequiresApproval_SurvivesOtherPatchesAndReimport()
+    {
+        var (client, apiId) = await NewApiAsync();
+        var spec = SpecWithMethod("delete", "op");
+        await client.PostAsJsonAsync($"/api/apis/{apiId}/import", new { specJson = spec });
+        var id = (await OpsAsync(client, apiId)).Single().Id;
+
+        // Patch sem o campo mantém o valor.
+        (await client.PatchAsJsonAsync($"/api/operations/{id}", new { enabled = true })).EnsureSuccessStatusCode();
+        (await OpsAsync(client, apiId)).Single().RequiresApproval.ShouldBeTrue();
+
+        (await client.PatchAsJsonAsync($"/api/operations/{id}", new { requiresApproval = false })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync($"/api/apis/{apiId}/import", new { specJson = spec })).EnsureSuccessStatusCode();
+
+        var after = (await OpsAsync(client, apiId)).Single();
+        after.RequiresApproval.ShouldBeFalse();
+        after.Enabled.ShouldBeTrue();
+    }
+
     private sealed record Op(Guid Id, string OperationKey, string ToolName, string ImportedName, string? CustomName,
         string? CustomDescription, bool Enabled, bool RemovedFromSpec, bool RequiresApproval);
 }

@@ -38,4 +38,4 @@ public sealed record OperationResponse(
     string? UnsupportedReason,
     bool RequiresApproval);
 
-public sealed record PatchOperationRequest(bool? Enabled, string? CustomName, string? CustomDescription);
+public sealed record PatchOperationRequest(bool? Enabled, string? CustomName, string? CustomDescription, bool? RequiresApproval);

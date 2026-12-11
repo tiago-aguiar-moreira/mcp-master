@@ -116,6 +116,7 @@ public static class ApisRoutes
             if (body.CustomName is not null) op.CustomName = body.CustomName == "" ? null : body.CustomName;
             if (body.CustomDescription is not null) op.CustomDescription = body.CustomDescription == "" ? null : body.CustomDescription;
             if (body.Enabled is { } enabled) op.Enabled = enabled;
+            if (body.RequiresApproval is { } requiresApproval) op.RequiresApproval = requiresApproval;
             await db.SaveChangesAsync(ct);
             return Results.Ok(ToResponse(op));
         });
