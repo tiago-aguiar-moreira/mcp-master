@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using McpMaster.Api.Apis.OpenApi;
 using McpMaster.Api.Data.Entities;
 using ModelContextProtocol.Protocol;
@@ -29,7 +30,10 @@ public static class McpEndpoint
             {
                 Name = op.ToolName,
                 Description = op.ToolDescription,
-                InputSchema = StripCredentialHeader(op)
+                InputSchema = StripCredentialHeader(op),
+                // _meta força a confirmação no Claude Code; as annotations são o padrão MCP (ChatGPT).
+                Meta = op.RequiresApproval ? new JsonObject { ["anthropic/requiresUserInteraction"] = true } : null,
+                Annotations = op.RequiresApproval ? new ToolAnnotations { DestructiveHint = true, ReadOnlyHint = false } : null
             })]
         };
     }

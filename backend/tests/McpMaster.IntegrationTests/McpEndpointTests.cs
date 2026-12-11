@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using McpMaster.Api.Apis;
 using McpMaster.Api.Apis.OpenApi;
 using McpMaster.Api.Data;
@@ -52,7 +53,7 @@ public class McpEndpointTests : IClassFixture<AppFactory>
         protected override void Dispose(bool disposing) { }
     }
 
-    private async Task<string> SeedAsync(bool serverEnabled = true)
+    private async Task<string> SeedAsync(bool serverEnabled = true, bool requiresApproval = false)
     {
         await _factory.ResetDatabaseAsync();
         using var scope = _app.Services.CreateScope();
@@ -85,6 +86,7 @@ public class McpEndpointTests : IClassFixture<AppFactory>
         };
 
         var active = Op("GET /items/{id}#a", "get_item");
+        active.RequiresApproval = requiresApproval;
         var disabled = Op("GET /items/{id}#b", "get_item_disabled", enabled: false);
         var removed = Op("GET /items/{id}#c", "get_item_removed", removed: true);
         var unsupported = Op("GET /items/{id}#d", "get_item_unsupported", unsupported: "multipart");
@@ -157,6 +159,31 @@ public class McpEndpointTests : IClassFixture<AppFactory>
         schema.GetProperty("properties").TryGetProperty("x-api-key", out _).ShouldBeFalse();
         schema.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ShouldBe(["id"]);
         client.ServerInstructions.ShouldBe("Use as ferramentas do Cutout.");
+    }
+
+    [Fact]
+    public async Task ListTools_RequiresApproval_MarksToolForClientConfirmation()
+    {
+        var token = await SeedAsync(requiresApproval: true);
+        await using var client = await ConnectAsync(token);
+
+        var tool = (await client.ListToolsAsync()).ShouldHaveSingleItem().ProtocolTool;
+
+        tool.Meta!["anthropic/requiresUserInteraction"]!.GetValueKind().ShouldBe(JsonValueKind.True);
+        tool.Annotations!.DestructiveHint.ShouldBe(true);
+        tool.Annotations.ReadOnlyHint.ShouldBe(false);
+    }
+
+    [Fact]
+    public async Task ListTools_WithoutApproval_HasNoMetaNorAnnotations()
+    {
+        var token = await SeedAsync();
+        await using var client = await ConnectAsync(token);
+
+        var tool = (await client.ListToolsAsync()).ShouldHaveSingleItem().ProtocolTool;
+
+        tool.Meta?.ContainsKey("anthropic/requiresUserInteraction").ShouldNotBe(true);
+        tool.Annotations.ShouldBeNull();
     }
 
     [Fact]
