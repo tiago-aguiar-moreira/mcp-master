@@ -12,6 +12,10 @@ curl http://localhost:5080/api/health    # { "ok": true }
 
 As migrations são aplicadas na subida da API.
 
+## Autorização na execução
+
+Operações `DELETE` entram na importação com **Pedir autorização** ligado; dá para ligar ou desligar por operação no painel, e a reimportação preserva a escolha. A tool marcada é publicada com `_meta["anthropic/requiresUserInteraction"]` (Claude Code v2.1.199 ou superior pede confirmação em toda chamada) e `destructiveHint` (usado por clientes como o ChatGPT). Quem exibe a confirmação é o cliente: a API não bloqueia a chamada. Depois de mudar a opção, reconecte o servidor no cliente para recarregar as tools.
+
 ## Testes
 
 ```bash

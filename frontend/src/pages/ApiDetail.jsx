@@ -195,6 +195,7 @@ export default function ApiDetail() {
                   <th className="w-14">Ativa</th>
                   <th className="w-[34%]">Método / caminho</th>
                   <th>Ferramenta (nome e descrição vistos pela LLM)</th>
+                  <th className="w-24">Pedir autorização</th>
                 </tr>
               </thead>
               <tbody>
@@ -210,7 +211,7 @@ export default function ApiDetail() {
                 ))}
                 {visible.length === 0 && (
                   <tr>
-                    <td colSpan={3} className="py-6 text-center text-muted">
+                    <td colSpan={4} className="py-6 text-center text-muted">
                       Nenhuma operação corresponde ao filtro.
                     </td>
                   </tr>
@@ -272,6 +273,15 @@ function OperationRow({ op, apiId, editing, onEdit, onClose }) {
             </button>
           </div>
         )}
+      </td>
+      <td>
+        <Toggle
+          checked={op.requiresApproval}
+          disabled={patch.isPending}
+          label={`Pedir autorização para ${op.toolName}`}
+          title="O cliente MCP pede confirmação antes de executar a ferramenta"
+          onChange={(value) => patch.mutate({ requiresApproval: value })}
+        />
       </td>
     </tr>
   );
