@@ -65,7 +65,7 @@ export default function ApiDetail() {
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-4 w-72" />
         <div className="pt-4">
-          <TableSkeleton rows={5} cols={3} />
+          <TableSkeleton rows={5} cols={4} />
         </div>
       </div>
     );
@@ -149,7 +149,7 @@ export default function ApiDetail() {
       )}
 
       {ops.isPending ? (
-        <TableSkeleton rows={5} cols={3} />
+        <TableSkeleton rows={5} cols={4} />
       ) : ops.isError ? (
         <ErrorAlert error={ops.error} />
       ) : ops.data.length === 0 ? (
@@ -235,6 +235,10 @@ function OperationRow({ op, apiId, editing, onEdit, onClose }) {
     },
   });
   const blocked = isBlocked(op);
+  // O erro aparece junto do controle que o causou.
+  const approvalFailed = patch.variables?.requiresApproval !== undefined;
+  const approvalError = approvalFailed ? patch.error : null;
+  const otherError = approvalFailed ? null : patch.error;
 
   return (
     <tr className={editing ? "bg-surface-sunken" : blocked ? "opacity-80" : ""}>
@@ -255,7 +259,7 @@ function OperationRow({ op, apiId, editing, onEdit, onClose }) {
       </td>
       <td>
         {editing ? (
-          <OperationEditor op={op} onSave={(data) => patch.mutateAsync(data).then(onClose)} onCancel={() => { patch.reset(); onClose(); }} pending={patch.isPending} error={patch.error} />
+          <OperationEditor op={op} onSave={(data) => patch.mutateAsync(data).then(onClose)} onCancel={() => { patch.reset(); onClose(); }} pending={patch.isPending} error={otherError} />
         ) : (
           <div className="group flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -266,7 +270,7 @@ function OperationRow({ op, apiId, editing, onEdit, onClose }) {
                 {op.unsupportedReason && <span className="tag tag-bad">não suportada: {op.unsupportedReason}</span>}
               </div>
               {op.toolDescription && <p className="mt-0.5 line-clamp-2 text-[0.8125rem] text-muted">{op.toolDescription}</p>}
-              {patch.error && <p className="mt-1 text-xs text-danger">{patch.error.message}</p>}
+              {otherError && <p className="mt-1 text-xs text-danger">{otherError.message}</p>}
             </div>
             <button type="button" className="btn btn-ghost shrink-0" onClick={onEdit} aria-label={`Editar ${op.toolName}`} title="Editar nome e descrição">
               <Pencil size={15} aria-hidden />
@@ -282,6 +286,7 @@ function OperationRow({ op, apiId, editing, onEdit, onClose }) {
           title="O cliente MCP pede confirmação antes de executar a ferramenta"
           onChange={(value) => patch.mutate({ requiresApproval: value })}
         />
+        {approvalError && <p className="mt-1 text-xs text-danger">{approvalError.message}</p>}
       </td>
     </tr>
   );

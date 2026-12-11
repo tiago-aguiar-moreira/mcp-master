@@ -182,7 +182,7 @@ public class McpEndpointTests : IClassFixture<AppFactory>
 
         var tool = (await client.ListToolsAsync()).ShouldHaveSingleItem().ProtocolTool;
 
-        tool.Meta?.ContainsKey("anthropic/requiresUserInteraction").ShouldNotBe(true);
+        tool.Meta.ShouldBeNull();
         tool.Annotations.ShouldBeNull();
     }
 
