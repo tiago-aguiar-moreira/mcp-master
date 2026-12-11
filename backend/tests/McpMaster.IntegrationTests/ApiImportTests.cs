@@ -122,6 +122,36 @@ public class ApiImportTests(AppFactory factory) : IClassFixture<AppFactory>
         op.ImportedName.ShouldBe("get_p0");
     }
 
+    private static string SpecWithMethod(string method, string operationId) =>
+        """{"openapi":"3.0.0","info":{"title":"t","version":"1"},"paths":{"/p":{""" +
+        "\"" + method + "\":{\"operationId\":\"" + operationId + "\",\"responses\":{\"200\":{\"description\":\"ok\"}}}}}}";
+
+    [Theory]
+    [InlineData("delete", true)]
+    [InlineData("get", false)]
+    [InlineData("post", false)]
+    [InlineData("put", false)]
+    [InlineData("patch", false)]
+    public async Task Import_NewOperation_RequiresApprovalOnlyForDelete(string method, bool expected)
+    {
+        var (client, apiId) = await NewApiAsync();
+
+        (await client.PostAsJsonAsync($"/api/apis/{apiId}/import", new { specJson = SpecWithMethod(method, "op") })).EnsureSuccessStatusCode();
+
+        (await OpsAsync(client, apiId)).Single().RequiresApproval.ShouldBe(expected);
+    }
+
+    [Fact]
+    public async Task Reimport_MethodChangedToDelete_RequiresApproval()
+    {
+        var (client, apiId) = await NewApiAsync();
+        await client.PostAsJsonAsync($"/api/apis/{apiId}/import", new { specJson = SpecWithMethod("get", "op") });
+
+        (await client.PostAsJsonAsync($"/api/apis/{apiId}/import", new { specJson = SpecWithMethod("delete", "op") })).EnsureSuccessStatusCode();
+
+        (await OpsAsync(client, apiId)).Single().RequiresApproval.ShouldBeTrue();
+    }
+
     private sealed record Op(Guid Id, string OperationKey, string ToolName, string ImportedName, string? CustomName,
-        string? CustomDescription, bool Enabled, bool RemovedFromSpec);
+        string? CustomDescription, bool Enabled, bool RemovedFromSpec, bool RequiresApproval);
 }

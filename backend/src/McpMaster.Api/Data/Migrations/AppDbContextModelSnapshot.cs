@@ -83,6 +83,10 @@ namespace McpMaster.Api.Data.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("removed_from_spec");
 
+                    b.Property<bool>("RequiresApproval")
+                        .HasColumnType("boolean")
+                        .HasColumnName("requires_approval");
+
                     b.Property<string>("UnsupportedReason")
                         .HasColumnType("text")
                         .HasColumnName("unsupported_reason");

@@ -16,6 +16,8 @@ public class ApiOperation
     public string? CustomName { get; set; }
     public string? CustomDescription { get; set; }
     public bool Enabled { get; set; }
+    /// <summary>A tool pede autorização do usuário no cliente MCP antes de executar.</summary>
+    public bool RequiresApproval { get; set; }
     public bool RemovedFromSpec { get; set; }
     public string? UnsupportedReason { get; set; }
 

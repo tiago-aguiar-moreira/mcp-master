@@ -35,6 +35,7 @@ public sealed record OperationResponse(
     string? CustomDescription,
     bool Enabled,
     bool RemovedFromSpec,
-    string? UnsupportedReason);
+    string? UnsupportedReason,
+    bool RequiresApproval);
 
 public sealed record PatchOperationRequest(bool? Enabled, string? CustomName, string? CustomDescription);

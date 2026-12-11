@@ -167,5 +167,5 @@ public static class ApisRoutes
 
     private static OperationResponse ToResponse(ApiOperation o) =>
         new(o.Id, o.OperationKey, o.Method, o.PathTemplate, o.ToolName, o.ToolDescription, o.ImportedName,
-            o.ImportedDescription, o.CustomName, o.CustomDescription, o.Enabled, o.RemovedFromSpec, o.UnsupportedReason);
+            o.ImportedDescription, o.CustomName, o.CustomDescription, o.Enabled, o.RemovedFromSpec, o.UnsupportedReason, o.RequiresApproval);
 }

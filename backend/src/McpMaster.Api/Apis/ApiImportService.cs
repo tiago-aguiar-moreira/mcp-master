@@ -47,6 +47,7 @@ public sealed class ApiImportService(AppDbContext db)
                     BindingsJson = bindings,
                     UnsupportedReason = p.UnsupportedReason,
                     Enabled = false,
+                    RequiresApproval = p.Method == "DELETE",
                     RemovedFromSpec = false
                 });
                 added++;
@@ -57,6 +58,9 @@ public sealed class ApiImportService(AppDbContext db)
                           || op.ImportedDescription != p.Description || op.InputSchemaJson != p.InputSchemaJson
                           || op.BindingsJson != bindings || op.UnsupportedReason != p.UnsupportedReason
                           || op.RemovedFromSpec;
+
+            // A escolha do usuário é preservada; só uma operação que vira DELETE volta a pedir autorização.
+            if (p.Method == "DELETE" && op.Method != "DELETE") op.RequiresApproval = true;
 
             op.Method = p.Method;
             op.PathTemplate = p.PathTemplate;
