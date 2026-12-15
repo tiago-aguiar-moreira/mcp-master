@@ -148,9 +148,30 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
         }
       ]
       // Uma réplica no máximo: as migrations rodam na subida da API.
+      // minReplicas 0 + regra cron: a réplica fica ligada das 07:00 às 00:00 (America/Sao_Paulo) e escala a zero
+      // fora da janela (com atraso de ~5 min do cooldown). A regra http é explícita porque, com regras
+      // customizadas, a regra http padrão deixa de existir: sem ela, uma requisição de madrugada não acordaria a réplica.
       scale: {
         minReplicas: 0
         maxReplicas: 1
+        rules: [
+          {
+            name: 'horario-ativo'
+            custom: {
+              type: 'cron'
+              metadata: {
+                timezone: 'America/Sao_Paulo'
+                start: '0 7 * * *'
+                end: '0 0 * * *'
+                desiredReplicas: '1'
+              }
+            }
+          }
+          {
+            name: 'http'
+            http: { metadata: { concurrentRequests: '10' } }
+          }
+        ]
       }
     }
   }

@@ -211,7 +211,7 @@ jobs:
             sleep 15
           done
 
-      # minReplicas 0: a primeira requisição pode esperar a réplica subir (e aplicar as migrations).
+      # minReplicas 0 com janela cron (07:00-00:00): fora dela a primeira requisição pode esperar a réplica subir (e aplicar as migrations).
       - name: Health
         env:
           FQDN: ${{ steps.core.outputs.fqdn }}
