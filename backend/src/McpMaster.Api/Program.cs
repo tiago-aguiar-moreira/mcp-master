@@ -92,6 +92,13 @@ app.MapServersRoutes();
 app.MapLogsRoutes();
 // McpTokenFilter é a única barreira de /mcp/{slug} (404 servidor inexistente/desativado, 401 token).
 app.MapMcp("/mcp/{slug}").AddEndpointFilter<IEndpointConventionBuilder, McpTokenFilter>();
+// Stateless não tem stream SSE: o transporte exige então 405. Sem isto o GET caía no SPA (200 com HTML) e o cliente
+// reconectava em loop. Vale para todo o /mcp e não passa pelo token: não lê nem revela nada sobre o servidor.
+app.MapMethods("/mcp/{**path}", [HttpMethods.Get, HttpMethods.Head, HttpMethods.Delete], (HttpResponse response) =>
+{
+    response.Headers.Allow = HttpMethods.Post;
+    return Results.StatusCode(StatusCodes.Status405MethodNotAllowed);
+});
 
 // /api desconhecida responde 404 (não o index.html); o resto cai no SPA (rotas do react-router).
 app.MapFallback("/api/{**path}", () => Results.NotFound());
