@@ -4,7 +4,7 @@ namespace McpMaster.Api.Telemetry;
 
 /// <summary>
 /// Esvazia o evento de exceção que o Npgsql grava na atividade de um comando que falha. O texto da exceção do Postgres
-/// (<c>Where</c>) pode citar o que foi enviado ao banco (ex.: texto de transcrição), e o exportador do Azure Monitor transforma o
+/// (<c>Where</c>) pode citar o que foi enviado ao banco (ex.: argumentos e resposta de uma tool), e o exportador do Azure Monitor transforma o
 /// evento numa linha de AppExceptions, mesmo quando o erro é tratado. Sem mensagem, o exportador (1.8.3)
 /// descarta o evento. A dependência continua com o status de erro e o SQLSTATE.
 /// </summary>
