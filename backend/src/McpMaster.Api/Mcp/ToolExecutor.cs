@@ -4,6 +4,7 @@ using McpMaster.Api.Apis;
 using McpMaster.Api.Apis.OpenApi;
 using McpMaster.Api.Data.Entities;
 using McpMaster.Api.Logs;
+using McpMaster.Api.Telemetry;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.Protocol;
 
@@ -57,6 +58,7 @@ public sealed class ToolExecutor(
                 if (!string.IsNullOrWhiteSpace(api.CredentialHeaderName) && api.CredentialValueProtected is not null)
                     request.Headers.TryAddWithoutValidation(api.CredentialHeaderName, protector.Unprotect(api.CredentialValueProtected));
 
+                using var mask = OutboundUrlMask.Use(api.BaseUrl, op.PathTemplate, request.RequestUri?.Query ?? "");
                 (text, isError) = await SendAsync(request, op, api, log, ct);
             }
         }
@@ -72,7 +74,8 @@ public sealed class ToolExecutor(
         catch (Exception ex)
         {
             // Nunca vira erro de protocolo; a mensagem de CryptographicException não é repassada.
-            logger?.LogError(ex, "Erro interno ao executar a tool {ToolName}", log.ToolName);
+            // Sem a exceção: a mensagem pode citar argumento ou resposta, e os logs são exportados.
+            logger?.LogError("Erro interno ao executar a tool {ToolName}: {ErrorType}", log.ToolName, ex.GetType().Name);
             text = ex is System.Security.Cryptography.CryptographicException
                 ? "Não foi possível ler a credencial da API; cadastre-a novamente."
                 : $"Erro interno ao executar {op.Method} {op.PathTemplate}: {ex.Message}";
@@ -160,7 +163,7 @@ public sealed class ToolExecutor(
         }
         catch (Exception ex)
         {
-            logger?.LogError(ex, "Falha ao gravar o log da chamada da tool {ToolName}", log.ToolName);
+            logger?.LogError("Falha ao gravar o log da chamada da tool {ToolName}: {ErrorType}", log.ToolName, ex.GetType().Name);
         }
     }
 }

@@ -2,7 +2,7 @@
 // a cada push na main pelo .github/workflows/cd.yml; o infra/bootstrap.ps1 aplica só o núcleo, uma vez.
 // O Postgres é o servidor compartilhado do database-shared-rg (repositório do Cutout), banco "mcpmaster";
 // a connection string chega pronta (secret DB_CONNECTION do environment production do GitHub).
-//   deployApp=false → núcleo: logs, ambiente e identidade de pull. Devolve o FQDN que a API terá.
+//   deployApp=false → núcleo: logs, Application Insights, ambiente e identidade de pull. Devolve o FQDN que a API terá.
 //   deployApp=true  → também a Container App e o Easy Auth (a imagem já precisa estar no ACR).
 // A imagem fica no Container Registry compartilhado do registry-shared-rg (repositório do Cutout, infra/shared-registry),
 // puxada com a identidade mcpmaster-registry-pull, que tem AcrPull nele (dado pelo infra/registry-access.ps1).
@@ -73,8 +73,48 @@ resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   properties: {
     sku: { name: 'PerGB2018' }
     retentionInDays: 30
+    // Teto diário: uma enxurrada de requisições não pode inflar a conta pelos logs.
+    workspaceCapping: { dailyQuotaGb: json('0.5') }
   }
 }
+
+// Baseado no workspace: a telemetria da API fica no mesmo Log Analytics dos logs do ambiente.
+resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
+  name: 'mcpmaster-ai'
+  location: location
+  tags: tags
+  kind: 'web'
+  properties: {
+    Application_Type: 'web'
+    WorkspaceResourceId: logs.id
+  }
+}
+
+// As tabelas do Application Insights guardam 90 dias por padrão, mesmo com o workspace em 30.
+var appInsightsTables = [
+  'AppRequests'
+  'AppDependencies'
+  'AppTraces'
+  'AppExceptions'
+  'AppMetrics'
+  'AppPerformanceCounters'
+  'AppAvailabilityResults'
+  'AppBrowserTimings'
+  'AppEvents'
+  'AppPageViews'
+  'AppSystemEvents'
+  'AppGenAIContent'
+]
+
+@batchSize(1)
+resource appInsightsRetention 'Microsoft.OperationalInsights/workspaces/tables@2022-10-01' = [for table in appInsightsTables: {
+  parent: logs
+  name: table
+  properties: {
+    retentionInDays: 30
+    totalRetentionInDays: 30
+  }
+}]
 
 // Consumption: sem perfil de workload dedicado.
 resource env 'Microsoft.App/managedEnvironments@2024-03-01' = {
@@ -129,6 +169,7 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
       ]
       secrets: [
         { name: 'db-connection', value: dbConnection }
+        { name: 'appinsights-connection', value: appInsights.properties.ConnectionString }
         { name: 'microsoft-provider-authentication-secret', value: authClientSecret }
       ]
     }
@@ -141,6 +182,7 @@ resource api 'Microsoft.App/containerApps@2024-03-01' = if (deployApp) {
           env: [
             { name: 'ASPNETCORE_ENVIRONMENT', value: 'Production' }
             { name: 'ConnectionStrings__Database', secretRef: 'db-connection' }
+            { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', secretRef: 'appinsights-connection' }
             // Quem decide o acesso é o AccessGuardMiddleware: só a sessão Easy Auth do dono entra no painel e na API.
             { name: 'Auth__Enabled', value: 'true' }
             { name: 'Auth__OwnerObjectId', value: ownerObjectId }

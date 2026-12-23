@@ -1,5 +1,6 @@
 using McpMaster.Api.Data;
 using McpMaster.Api.Data.Entities;
+using Npgsql;
 
 namespace McpMaster.Api.Logs;
 
@@ -23,7 +24,9 @@ public sealed class ToolCallLogWriter(IServiceScopeFactory scopeFactory, ILogger
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Falha ao gravar o log da chamada da tool {ToolName}", entry.ToolName);
+            // Sem a exceção: a do Postgres pode citar o que seria gravado (argumentos e resposta), e os logs são exportados.
+            logger.LogError("Falha ao gravar o log da chamada da tool {ToolName}: {ErrorType} {SqlState}",
+                entry.ToolName, ex.GetType().Name, (ex.InnerException as PostgresException)?.SqlState);
         }
     }
 }

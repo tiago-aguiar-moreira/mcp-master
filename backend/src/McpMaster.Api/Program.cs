@@ -1,13 +1,17 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Azure.Monitor.OpenTelemetry.AspNetCore;
 using McpMaster.Api.Apis;
 using McpMaster.Api.Auth;
 using McpMaster.Api.Data;
 using McpMaster.Api.Logs;
 using McpMaster.Api.Mcp;
 using McpMaster.Api.Servers;
+using McpMaster.Api.Telemetry;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -48,6 +52,17 @@ builder.Services.AddMcpServer(o => o.ServerInfo = new() { Name = "mcp-master", V
     })
     .WithListToolsHandler(McpEndpoint.ListToolsAsync)
     .WithCallToolHandler(McpEndpoint.CallToolAsync);
+
+// Telemetria opt-in: só liga quando a connection string do Application Insights existe.
+if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
+{
+    // O processador vem antes do Azure Monitor para mascarar as URLs antes da exportação.
+    builder.Services.AddOpenTelemetry()
+        .WithTracing(tracing => tracing.AddProcessor(new TelemetryRedactionProcessor()).AddNpgsql())
+        .UseAzureMonitor();
+    // Erro de banco não leva o texto da exceção (que pode citar o que foi gravado) nem vira linha em AppExceptions.
+    NpgsqlExceptionRedaction.Register();
+}
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {

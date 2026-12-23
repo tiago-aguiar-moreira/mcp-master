@@ -10,7 +10,14 @@ public static class DataRegistration
             ?? throw new InvalidOperationException("ConnectionStrings:Database não configurada.");
 
         services.AddDbContext<AppDbContext>(options =>
-            options.UseNpgsql(connectionString).UseSnakeCaseNamingConvention());
+            options.UseNpgsql(connectionString, npgsql => npgsql.ConfigureDataSource(source =>
+                {
+                    // Na telemetria: sem o evento de primeira resposta (uma linha de trace a mais por comando) e com um
+                    // nome no lugar da connection string (host e usuário) como tag do data source.
+                    source.ConfigureTracing(tracing => tracing.EnableFirstResponseEvent(false));
+                    source.Name = "mcpmaster";
+                }))
+                .UseSnakeCaseNamingConvention());
 
         return services;
     }
